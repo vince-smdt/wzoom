@@ -247,6 +247,9 @@ mod tests {
         scroll(&mut viewer, 1.0);
 
         assert_eq!(image_width(&viewer), 1.0);
+        assert_eq!(flashlight_radius(&viewer), 120.0);
+
+        scroll(&mut viewer, -2.0);
         assert_eq!(flashlight_radius(&viewer), 187.5);
     }
 

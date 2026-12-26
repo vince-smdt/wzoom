@@ -35,11 +35,11 @@ impl Flashlight {
         self.on
     }
 
-    /// Starts growing the circle for positive `scroll_steps` and shrinking it for negative.
+    /// Starts shrinking the circle for positive `scroll_steps` and growing it for negative.
     /// `advance` performs the change.
     pub fn resize(&mut self, scroll_steps: f64) {
         self.radius.scale_target(
-            self.config.step.powf(scroll_steps),
+            self.config.step.powf(-scroll_steps),
             *RADIUS_LIMITS.start(),
             *RADIUS_LIMITS.end(),
         );
