@@ -1,12 +1,14 @@
 //! Reads settings from `$XDG_CONFIG_HOME/wzoom/config.toml`, or `~/.config/wzoom/config.toml` when
 //! `XDG_CONFIG_HOME` is not set.
 
+use std::fmt::Display;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, fs, io};
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::flashlight::RADIUS_LIMITS;
 use crate::keys::KeyBindings;
@@ -27,7 +29,8 @@ pub struct ZoomConfig {
     /// Zoom factor per scroll step.
     pub step: f64,
     /// Each time this passes, the remaining zoom distance shrinks to about a third.
-    pub smoothing_ms: u32,
+    #[serde(rename = "smoothing_ms", deserialize_with = "milliseconds")]
+    pub smoothing: Duration,
     /// Maximum zoom factor.
     pub max: f64,
 }
@@ -36,23 +39,16 @@ impl Default for ZoomConfig {
     fn default() -> Self {
         Self {
             step: 1.25,
-            smoothing_ms: 40,
+            smoothing: Duration::from_millis(40),
             max: 64.0,
         }
     }
 }
 
 impl ZoomConfig {
-    pub fn smoothing(&self) -> Duration {
-        Duration::from_millis(self.smoothing_ms.into())
-    }
-
     fn validate(&self) -> Result<()> {
         let Self { step, max, .. } = self;
-        ensure!(
-            step.is_finite() && *step > 1.0,
-            "zoom.step must be greater than 1, but is {step}"
-        );
+        ensure_step("zoom.step", *step)?;
         ensure!(
             max.is_finite() && *max >= 1.0,
             "zoom.max must be at least 1, but is {max}"
@@ -69,7 +65,8 @@ pub struct FlashlightConfig {
     /// Radius factor per scroll step.
     pub step: f64,
     /// Each time this passes, the remaining radius change shrinks to about a third.
-    pub smoothing_ms: u32,
+    #[serde(rename = "smoothing_ms", deserialize_with = "milliseconds")]
+    pub smoothing: Duration,
     /// Darkness ratio outside the circle, from 0 to 1.
     pub darkness: f64,
 }
@@ -79,39 +76,17 @@ impl Default for FlashlightConfig {
         Self {
             radius: 150.0,
             step: 1.25,
-            smoothing_ms: 40,
+            smoothing: Duration::from_millis(40),
             darkness: 0.8,
         }
     }
 }
 
 impl FlashlightConfig {
-    pub fn smoothing(&self) -> Duration {
-        Duration::from_millis(self.smoothing_ms.into())
-    }
-
     fn validate(&self) -> Result<()> {
-        let Self {
-            radius,
-            step,
-            darkness,
-            ..
-        } = self;
-        ensure!(
-            RADIUS_LIMITS.contains(radius),
-            "flashlight.radius must be between {} and {}, but is {radius}",
-            RADIUS_LIMITS.start(),
-            RADIUS_LIMITS.end()
-        );
-        ensure!(
-            step.is_finite() && *step > 1.0,
-            "flashlight.step must be greater than 1, but is {step}"
-        );
-        ensure!(
-            (0.0..=1.0).contains(darkness),
-            "flashlight.darkness must be between 0 and 1, but is {darkness}"
-        );
-        Ok(())
+        ensure_between("flashlight.radius", self.radius, &RADIUS_LIMITS)?;
+        ensure_step("flashlight.step", self.step)?;
+        ensure_between("flashlight.darkness", self.darkness, &(0.0..=1.0))
     }
 }
 
@@ -146,15 +121,36 @@ impl PickerConfig {
             "picker.copy_command must name a program"
         );
         ensure!(!self.font.trim().is_empty(), "picker.font must name a font");
-        ensure!(
-            text::SIZE_LIMITS.contains(&self.font_size),
-            "picker.font_size must be between {} and {}, but is {}",
-            text::SIZE_LIMITS.start(),
-            text::SIZE_LIMITS.end(),
-            self.font_size
-        );
-        Ok(())
+        ensure_between("picker.font_size", self.font_size, &text::SIZE_LIMITS)
     }
+}
+
+fn milliseconds<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+    let milliseconds = u32::deserialize(deserializer)?;
+    Ok(Duration::from_millis(milliseconds.into()))
+}
+
+/// Checks a factor per scroll step.
+fn ensure_step(name: &str, step: f64) -> Result<()> {
+    ensure!(
+        step.is_finite() && step > 1.0,
+        "{name} must be greater than 1, but is {step}"
+    );
+    Ok(())
+}
+
+fn ensure_between<T: PartialOrd + Display>(
+    name: &str,
+    value: T,
+    limits: &RangeInclusive<T>,
+) -> Result<()> {
+    ensure!(
+        limits.contains(&value),
+        "{name} must be between {} and {}, but is {value}",
+        limits.start(),
+        limits.end()
+    );
+    Ok(())
 }
 
 /// Reads the config file. Settings that are missing, or the whole file, get their defaults.
@@ -212,7 +208,15 @@ mod tests {
         let config = parse("[zoom]\nstep = 2").unwrap();
 
         assert_eq!(config.zoom.step, 2.0);
+        assert_eq!(config.zoom.smoothing, ZoomConfig::default().smoothing);
         assert_eq!(config.zoom.max, ZoomConfig::default().max);
+    }
+
+    #[test]
+    fn smoothing_is_in_milliseconds() {
+        let config = parse("[flashlight]\nsmoothing_ms = 250").unwrap();
+
+        assert_eq!(config.flashlight.smoothing, Duration::from_millis(250));
     }
 
     #[test]

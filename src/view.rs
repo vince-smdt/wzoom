@@ -32,7 +32,7 @@ impl View {
         Self {
             image: image.map(f64::from),
             screen: [0.0; 2],
-            zoom: Glide::new(ACTUAL_SIZE, config.smoothing()),
+            zoom: Glide::new(ACTUAL_SIZE, config.smoothing),
             zoom_center: [0.0; 2],
             top_left: [0.0; 2],
             config,

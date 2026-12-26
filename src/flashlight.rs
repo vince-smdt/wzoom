@@ -22,7 +22,7 @@ impl Flashlight {
     pub fn new(config: FlashlightConfig) -> Self {
         Self {
             on: false,
-            radius: Glide::new(config.radius, config.smoothing()),
+            radius: Glide::new(config.radius, config.smoothing),
             config,
         }
     }

@@ -189,22 +189,15 @@ impl Overlay {
     fn perform(&mut self, action: Action, qh: &QueueHandle<Self>) {
         match action {
             Action::Quit => self.exit = true,
-            Action::ResetZoom => {
-                self.viewer.reset_zoom();
-                self.request_redraw(qh);
-            }
-            Action::ToggleFlashlight => {
-                self.viewer.toggle_flashlight();
-                self.request_redraw(qh);
-            }
-            Action::TogglePicker => {
-                if let Err(error) = self.viewer.toggle_picker() {
-                    self.fail(error);
-                    return;
-                }
-                self.update_cursor(qh);
-                self.request_redraw(qh);
-            }
+            Action::ResetZoom => self.viewer.reset_zoom(),
+            Action::ToggleFlashlight => self.viewer.toggle_flashlight(),
+            Action::TogglePicker => match self.viewer.toggle_picker() {
+                Ok(()) => self.update_cursor(qh),
+                Err(error) => self.fail(error),
+            },
+        }
+        if !self.exit {
+            self.request_redraw(qh);
         }
     }
 
