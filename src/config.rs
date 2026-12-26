@@ -44,6 +44,19 @@ impl ZoomConfig {
     pub fn smoothing(&self) -> Duration {
         Duration::from_millis(self.smoothing_ms.into())
     }
+
+    fn validate(&self) -> Result<()> {
+        let Self { step, max, .. } = self;
+        ensure!(
+            step.is_finite() && *step > 1.0,
+            "zoom.step must be greater than 1, but is {step}"
+        );
+        ensure!(
+            max.is_finite() && *max >= 1.0,
+            "zoom.max must be at least 1, but is {max}"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -74,6 +87,30 @@ impl FlashlightConfig {
     pub fn smoothing(&self) -> Duration {
         Duration::from_millis(self.smoothing_ms.into())
     }
+
+    fn validate(&self) -> Result<()> {
+        let Self {
+            radius,
+            step,
+            darkness,
+            ..
+        } = self;
+        ensure!(
+            RADIUS_LIMITS.contains(radius),
+            "flashlight.radius must be between {} and {}, but is {radius}",
+            RADIUS_LIMITS.start(),
+            RADIUS_LIMITS.end()
+        );
+        ensure!(
+            step.is_finite() && *step > 1.0,
+            "flashlight.step must be greater than 1, but is {step}"
+        );
+        ensure!(
+            (0.0..=1.0).contains(darkness),
+            "flashlight.darkness must be between 0 and 1, but is {darkness}"
+        );
+        Ok(())
+    }
 }
 
 /// Reads the config file. Settings that are missing, or the whole file, get their defaults.
@@ -101,35 +138,8 @@ fn load_from(path: &Path) -> Result<Config> {
 fn parse(text: &str) -> Result<Config> {
     let config: Config = toml::from_str(text)?;
 
-    let ZoomConfig { step, max, .. } = config.zoom;
-    ensure!(
-        step.is_finite() && step > 1.0,
-        "zoom.step must be greater than 1, but is {step}"
-    );
-    ensure!(
-        max.is_finite() && max >= 1.0,
-        "zoom.max must be at least 1, but is {max}"
-    );
-    let FlashlightConfig {
-        radius,
-        step,
-        darkness,
-        ..
-    } = config.flashlight;
-    ensure!(
-        RADIUS_LIMITS.contains(&radius),
-        "flashlight.radius must be between {} and {}, but is {radius}",
-        RADIUS_LIMITS.start(),
-        RADIUS_LIMITS.end()
-    );
-    ensure!(
-        step.is_finite() && step > 1.0,
-        "flashlight.step must be greater than 1, but is {step}"
-    );
-    ensure!(
-        (0.0..=1.0).contains(&darkness),
-        "flashlight.darkness must be between 0 and 1, but is {darkness}"
-    );
+    config.zoom.validate()?;
+    config.flashlight.validate()?;
     config.keys.validate()?;
     Ok(config)
 }
