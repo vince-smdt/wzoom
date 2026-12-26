@@ -28,11 +28,12 @@ Supports smooth panning/zooming, includes a color picker and flashlight effect.
 
 Usage: wzoom [IMAGE] [SECTION.SETTING=VALUE]...
 
-Reads the image from stdin if no file is given.
+Opens a PNG, PPM, JPEG, WebP or GIF (1st frame only) image from stdin or a file.
 
 Example: grim -t ppm - | wzoom zoom.max=20 picker.close_after_copy=true
 
-Options replace settings from the config file. This is a config file with all settings:
+Settings passed as section.setting=value override the config file. This is a config file with all
+settings:
 
 ",
     include_str!("../config.example.toml")
