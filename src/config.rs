@@ -67,6 +67,9 @@ pub struct FlashlightConfig {
     /// Each time this passes, the remaining radius change shrinks to about a third.
     #[serde(rename = "smoothing_ms", deserialize_with = "milliseconds")]
     pub smoothing: Duration,
+    /// Duration of opening and closing. 0 turns the animation off.
+    #[serde(rename = "toggle_ms", deserialize_with = "milliseconds")]
+    pub toggle: Duration,
     /// Darkness ratio outside the circle, from 0 to 1.
     pub darkness: f64,
 }
@@ -77,6 +80,7 @@ impl Default for FlashlightConfig {
             radius: 150.0,
             step: 1.25,
             smoothing: Duration::from_millis(40),
+            toggle: Duration::from_millis(350),
             darkness: 0.8,
         }
     }
@@ -229,6 +233,7 @@ mod tests {
             "[flashlight]\nradius = 3000",
             "[flashlight]\nstep = 1.01",
             "[flashlight]\nsmoothing_ms = 0",
+            "[flashlight]\ntoggle_ms = 0",
             "[flashlight]\ndarkness = 0",
             "[flashlight]\ndarkness = 1",
             "[picker]\ncopy_command = [\"tee\", \"/tmp/color\"]",
@@ -269,6 +274,7 @@ mod tests {
             ("flashlight", "step = 1", flashlight_step),
             ("flashlight", "step = inf", flashlight_step),
             ("flashlight", "smoothing_ms = -1", "expected u32"),
+            ("flashlight", "toggle_ms = -1", "expected u32"),
             ("flashlight", "darkness = -0.01", darkness),
             ("flashlight", "darkness = 1.01", darkness),
             ("flashlight", "darkness = nan", darkness),

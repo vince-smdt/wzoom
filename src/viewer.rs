@@ -144,7 +144,7 @@ impl Viewer {
             image: self.view.image_rect(),
             flashlight: self
                 .mouse_position
-                .and_then(|center| self.flashlight.spotlight(center, scale)),
+                .and_then(|center| self.flashlight.spotlight(center, self.view.screen(), scale)),
             crosshair: self
                 .mouse_position
                 .filter(|_| self.picker.is_on())
@@ -260,6 +260,7 @@ mod tests {
 
         scroll(&mut viewer, 1.0);
         viewer.toggle_flashlight();
+        viewer.advance(Duration::from_secs(10));
 
         assert_eq!(image_width(&viewer), 1.25);
         assert_eq!(flashlight_radius(&viewer), 150.0);
@@ -377,5 +378,72 @@ mod tests {
 
         assert_eq!(after.top_left[0] - before.top_left[0], 10.0);
         assert_eq!(after.top_left[1] - before.top_left[1], 20.0);
+    }
+
+    #[test]
+    fn flashlight_opens_from_outside_the_screen() {
+        let mut viewer = viewer();
+        viewer.mouse_moved([100.0, 200.0]);
+
+        viewer.toggle_flashlight();
+        assert_eq!(flashlight_radius(&viewer), 900_f32.hypot(800.0));
+
+        viewer.advance(FlashlightConfig::default().toggle);
+        assert_eq!(flashlight_radius(&viewer), 150.0);
+        assert!(!viewer.is_moving());
+    }
+
+    #[test]
+    fn flashlight_closes_at_the_same_speed_as_it_opens() {
+        let duration = FlashlightConfig::default().toggle;
+        let mut opening = viewer();
+        opening.toggle_flashlight();
+        let mut closing = viewer();
+        closing.toggle_flashlight();
+        closing.advance(duration);
+        closing.toggle_flashlight();
+
+        for _ in 0..10 {
+            let shrunk = 500_f32.hypot(500.0) / flashlight_radius(&opening);
+            let grown = flashlight_radius(&closing) / 150.0;
+            assert!((shrunk - grown).abs() < 0.001);
+            opening.advance(duration / 10);
+            closing.advance(duration / 10);
+        }
+
+        opening.advance(duration);
+        closing.advance(duration);
+        assert!(closing.scene(Scale::default()).flashlight.is_none());
+        assert!(!closing.is_moving() && !opening.is_moving());
+    }
+
+    #[test]
+    fn toggling_the_flashlight_rapidly_never_jumps() {
+        let mut viewer = viewer();
+        viewer.toggle_flashlight();
+
+        for milliseconds in [50, 20, 90, 10, 150, 30, 5, 200] {
+            viewer.advance(Duration::from_millis(milliseconds));
+            let radius = flashlight_radius(&viewer);
+            viewer.toggle_flashlight();
+            assert_eq!(flashlight_radius(&viewer), radius);
+        }
+    }
+
+    #[test]
+    fn flashlight_toggles_at_once_without_animation() {
+        let mut viewer = viewer();
+        viewer.flashlight = Flashlight::new(FlashlightConfig {
+            toggle: Duration::ZERO,
+            ..FlashlightConfig::default()
+        });
+
+        viewer.toggle_flashlight();
+        assert_eq!(flashlight_radius(&viewer), 150.0);
+        assert!(!viewer.is_moving());
+
+        viewer.toggle_flashlight();
+        assert!(viewer.scene(Scale::default()).flashlight.is_none());
+        assert!(!viewer.is_moving());
     }
 }
