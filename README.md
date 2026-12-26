@@ -59,6 +59,12 @@ grim -t ppm - | wzoom zoom.max=20 picker.close_after_copy=true
 
 `wzoom --help` lists all settings.
 
+## Why another zoomer application?
+
+I wanted one tool with the parts I liked from the others :P
+
+Those being: tool configurable from config file/cli options, smooth animations, color picker, flashlight, being able to pipe any image into the tool and usable on Wayland!
+
 ## AI Notice
 
 This tool was made with heavy assistance from Claude Opus 5.6.
