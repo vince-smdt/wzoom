@@ -28,7 +28,7 @@ pub struct Config {
 pub struct ZoomConfig {
     /// Zoom factor per scroll step.
     pub step: f64,
-    /// Each time this passes, the remaining zoom distance shrinks to about a third.
+    /// Duration of the zoom animation. 0 turns it off.
     #[serde(rename = "smoothing_ms", deserialize_with = "milliseconds")]
     pub smoothing: Duration,
     /// Maximum zoom factor.
@@ -39,7 +39,7 @@ impl Default for ZoomConfig {
     fn default() -> Self {
         Self {
             step: 1.25,
-            smoothing: Duration::from_millis(40),
+            smoothing: Duration::from_millis(150),
             max: 64.0,
         }
     }
@@ -64,7 +64,7 @@ pub struct FlashlightConfig {
     pub radius: f64,
     /// Radius factor per scroll step.
     pub step: f64,
-    /// Each time this passes, the remaining radius change shrinks to about a third.
+    /// Duration of the resize animation. 0 turns it off.
     #[serde(rename = "smoothing_ms", deserialize_with = "milliseconds")]
     pub smoothing: Duration,
     /// Duration of opening and closing. 0 turns the animation off.
@@ -79,8 +79,8 @@ impl Default for FlashlightConfig {
         Self {
             radius: 150.0,
             step: 1.25,
-            smoothing: Duration::from_millis(40),
-            toggle: Duration::from_millis(350),
+            smoothing: Duration::from_millis(150),
+            toggle: Duration::from_millis(250),
             darkness: 0.8,
         }
     }

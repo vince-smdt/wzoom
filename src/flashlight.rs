@@ -7,12 +7,10 @@ use crate::config::FlashlightConfig;
 use crate::glide::Glide;
 use crate::renderer::Spotlight;
 use crate::scaling::Scale;
+use crate::transition::Transition;
 
 /// In logical pixels.
 pub const RADIUS_LIMITS: RangeInclusive<f64> = 10.0..=3000.0;
-
-/// Higher values make opening and closing faster at the start and gentler at the end.
-const EASING_POWER: i32 = 3;
 
 /// The circle is outside the screen.
 const CLOSED: f64 = 0.0;
@@ -26,8 +24,7 @@ pub struct Flashlight {
     radius: Glide,
     /// The openness when the light was last turned on or off.
     start_openness: f64,
-    /// Progress of opening or closing, from 0 to 1.
-    progress: f64,
+    transition: Transition,
 }
 
 impl Flashlight {
@@ -36,7 +33,7 @@ impl Flashlight {
             on: false,
             radius: Glide::new(config.radius, config.smoothing),
             start_openness: CLOSED,
-            progress: 1.0,
+            transition: Transition::new(config.toggle),
             config,
         }
     }
@@ -44,11 +41,7 @@ impl Flashlight {
     /// Starts opening or closing, from the current size.
     pub fn toggle(&mut self) {
         self.start_openness = self.openness();
-        self.progress = if self.config.toggle.is_zero() {
-            1.0
-        } else {
-            0.0
-        };
+        self.transition.restart();
         self.on = !self.on;
     }
 
@@ -67,28 +60,23 @@ impl Flashlight {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.radius.is_moving() || self.progress < 1.0
+        self.radius.is_moving() || self.transition.is_running()
     }
 
     pub fn advance(&mut self, elapsed: Duration) {
         self.radius.advance(elapsed);
-
-        if self.progress < 1.0 {
-            let change = elapsed.div_duration_f64(self.config.toggle);
-            self.progress = (self.progress + change).min(1.0);
-        }
+        self.transition.advance(elapsed);
     }
 
     /// The current state between `CLOSED` and `OPEN`.
     fn openness(&self) -> f64 {
         let target = if self.on { OPEN } else { CLOSED };
-        let remaining = (1.0 - self.progress).powi(EASING_POWER);
-        target + (self.start_openness - target) * remaining
+        target + (self.start_openness - target) * self.transition.remaining()
     }
 
     /// What to draw with the mouse at `center`, in physical pixels. `None` when fully closed.
     pub fn spotlight(&self, center: [f64; 2], screen: [f64; 2], scale: Scale) -> Option<Spotlight> {
-        if !self.on && self.progress == 1.0 {
+        if !self.on && !self.transition.is_running() {
             return None;
         }
         let radius = self.radius.value() * scale.factor();

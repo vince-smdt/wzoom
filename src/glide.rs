@@ -1,63 +1,56 @@
-//! Moves a positive value smoothly towards a target, quickly at first and then slowing down.
+//! Moves a positive value smoothly to a target, quickly at first and then slowing down.
 
 use std::time::Duration;
 
-const SNAP_RATIO: f64 = 1.0001;
+use crate::transition::Transition;
 
 pub struct Glide {
-    value: f64,
+    start: f64,
     target: f64,
-    /// Each time this passes, the remaining distance shrinks to about a third.
-    smoothing: Duration,
+    transition: Transition,
 }
 
 impl Glide {
-    pub fn new(value: f64, smoothing: Duration) -> Self {
+    pub fn new(value: f64, duration: Duration) -> Self {
         Self {
-            value,
+            start: value,
             target: value,
-            smoothing,
+            transition: Transition::new(duration),
         }
     }
 
+    /// The current value. Equal amounts of the way multiply it by equal factors.
     pub fn value(&self) -> f64 {
-        self.value
+        self.target * (self.start / self.target).powf(self.transition.remaining())
     }
 
     pub fn is_moving(&self) -> bool {
-        self.value != self.target
+        self.transition.is_running()
     }
 
     /// Changes the value at once.
     pub fn jump_to(&mut self, value: f64) {
-        self.value = value;
+        self.start = value;
         self.target = value;
+        self.transition.stop();
     }
 
-    /// Starts moving towards `target`. `advance` performs the movement.
+    /// Starts moving from the current value to `target`. `advance` performs the movement.
     pub fn move_to(&mut self, target: f64) {
-        self.target = target;
+        if target != self.target {
+            self.start = self.value();
+            self.target = target;
+            self.transition.restart();
+        }
     }
 
     /// Multiplies the target by `factor`, keeping it between `min` and `max`.
     pub fn scale_target(&mut self, factor: f64, min: f64, max: f64) {
-        self.target = (self.target * factor).clamp(min, max);
+        self.move_to((self.target * factor).clamp(min, max));
     }
 
-    /// Moves the value by the amount due after `elapsed`.
     pub fn advance(&mut self, elapsed: Duration) {
-        let remaining = if self.smoothing.is_zero() {
-            0.0
-        } else {
-            (-elapsed.div_duration_f64(self.smoothing)).exp()
-        };
-        let distance = (self.value / self.target).powf(remaining);
-        let arrived = (SNAP_RATIO.recip()..SNAP_RATIO).contains(&distance);
-        self.value = if arrived {
-            self.target
-        } else {
-            self.target * distance
-        };
+        self.transition.advance(elapsed);
     }
 }
 
@@ -65,34 +58,34 @@ impl Glide {
 mod tests {
     use super::*;
 
-    const FRAME: Duration = Duration::from_millis(16);
+    const DURATION: Duration = Duration::from_millis(150);
+    const FRAME: Duration = Duration::from_millis(15);
 
     /// A glide from 1 to 2.
-    fn glide(smoothing: Duration) -> Glide {
-        let mut glide = Glide::new(1.0, smoothing);
-        glide.scale_target(2.0, 0.5, 10.0);
+    fn glide(duration: Duration) -> Glide {
+        let mut glide = Glide::new(1.0, duration);
+        glide.move_to(2.0);
         glide
     }
 
     #[test]
     fn approaches_the_target_without_overshooting() {
-        let mut glide = glide(Duration::from_millis(40));
+        let mut glide = glide(DURATION);
 
-        let mut frames = 0;
-        while glide.is_moving() {
+        for _ in 0..9 {
             let previous = glide.value();
             glide.advance(FRAME);
-            assert!(glide.value() > previous && glide.value() <= 2.0);
-            frames += 1;
+            assert!(glide.value() > previous && glide.value() < 2.0);
         }
+        glide.advance(2 * FRAME);
 
         assert_eq!(glide.value(), 2.0);
-        assert!((5..30).contains(&frames), "took {frames} frames");
+        assert!(!glide.is_moving());
     }
 
     #[test]
     fn speed_does_not_depend_on_the_frame_rate() {
-        let [mut slow, mut fast] = [FRAME; 2].map(|_| glide(Duration::from_millis(40)));
+        let [mut slow, mut fast] = [DURATION; 2].map(glide);
 
         slow.advance(FRAME);
         fast.advance(FRAME / 2);
@@ -102,10 +95,32 @@ mod tests {
     }
 
     #[test]
-    fn zero_smoothing_arrives_at_once() {
-        let mut glide = glide(Duration::ZERO);
+    fn new_target_continues_from_the_current_value() {
+        let mut glide = glide(DURATION);
+        glide.advance(4 * FRAME);
+        let value = glide.value();
 
-        glide.advance(Duration::ZERO);
+        glide.move_to(0.5);
+        assert!((glide.value() - value).abs() < 1e-9);
+
+        glide.advance(DURATION);
+        assert_eq!(glide.value(), 0.5);
+    }
+
+    #[test]
+    fn same_target_does_not_restart_the_movement() {
+        let mut glide = glide(DURATION);
+
+        glide.advance(DURATION / 2);
+        glide.move_to(2.0);
+        glide.advance(DURATION / 2);
+
+        assert!(!glide.is_moving());
+    }
+
+    #[test]
+    fn zero_duration_arrives_at_once() {
+        let glide = glide(Duration::ZERO);
 
         assert_eq!(glide.value(), 2.0);
         assert!(!glide.is_moving());
@@ -116,11 +131,9 @@ mod tests {
         let mut glide = glide(Duration::ZERO);
 
         glide.scale_target(1000.0, 0.5, 10.0);
-        glide.advance(FRAME);
         assert_eq!(glide.value(), 10.0);
 
         glide.scale_target(0.0001, 0.5, 10.0);
-        glide.advance(FRAME);
         assert_eq!(glide.value(), 0.5);
     }
 }

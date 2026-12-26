@@ -2,14 +2,14 @@
 
 [zoom]
 step = 1.25        # zoom factor per scroll step
-smoothing_ms = 40  # duration of the zoom animation
+smoothing_ms = 150 # duration of the zoom animation
 max = 64.0         # maximum zoom factor
 
 [flashlight]
 radius = 150       # radius of the bright circle in pixels
 step = 1.25        # radius factor per scroll step with Ctrl held
-smoothing_ms = 40  # duration of the resize animation
-toggle_ms = 350    # duration of the opening and closing animation, 0 to turn it off
+smoothing_ms = 150 # duration of the resize animation
+toggle_ms = 250    # duration of the opening and closing animation, 0 to turn it off
 darkness = 0.8     # darkness ratio outside the circle, from 0 to 1
 
 [picker]
