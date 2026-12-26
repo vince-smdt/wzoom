@@ -58,8 +58,7 @@ pub fn run() -> Result<()> {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
-        renderer: None,
-        layer,
+        renderer: Renderer::new(&connection, layer.wl_surface())?,
         keyboard: None,
         result: Ok(()),
         exit: false,
@@ -76,31 +75,18 @@ struct Overlay {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
-    /// Declared before `layer`: fields drop in order, and the renderer must drop first.
-    renderer: Option<Renderer>,
-    layer: LayerSurface,
+    renderer: Renderer,
     keyboard: Option<WlKeyboard>,
     result: Result<()>,
     exit: bool,
 }
 
 impl Overlay {
-    /// Draws at the given size, creating the renderer on the first call.
-    fn draw(&mut self, connection: &Connection, width: u32, height: u32) -> Result<()> {
-        let (width, height) = (i32::try_from(width)?, i32::try_from(height)?);
-        if self.renderer.is_none() {
-            self.renderer = Some(Renderer::new(
-                connection,
-                self.layer.wl_surface(),
-                width,
-                height,
-            )?);
-        }
-        if let Some(renderer) = &self.renderer {
-            renderer.resize(width, height);
-            renderer.draw()?;
-        }
-        Ok(())
+    /// Draws at the given size.
+    fn draw(&mut self, width: u32, height: u32) -> Result<()> {
+        self.renderer
+            .resize(i32::try_from(width)?, i32::try_from(height)?);
+        self.renderer.draw()
     }
 
     /// Stops the event loop and makes `run` return `error`.
@@ -118,14 +104,14 @@ impl LayerShellHandler for Overlay {
     /// Called with the surface size in logical pixels, first on opening and then on each change.
     fn configure(
         &mut self,
-        connection: &Connection,
+        _: &Connection,
         _: &QueueHandle<Self>,
         _: &LayerSurface,
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
         let (width, height) = configure.new_size;
-        if let Err(error) = self.draw(connection, width, height) {
+        if let Err(error) = self.draw(width, height) {
             self.fail(error);
         }
     }
