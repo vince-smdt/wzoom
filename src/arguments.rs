@@ -14,13 +14,14 @@ pub struct Arguments {
     pub options: Vec<String>,
 }
 
-/// Arguments that contain `=` or start with `-` are options. Anything else is the image file.
+/// Arguments like `section.setting=value` or starting with `-` are options. Anything else is the
+/// image file.
 pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Arguments> {
     let mut parsed = Arguments::default();
     for argument in arguments {
         match argument.to_str() {
             Some("--help" | "-h") => parsed.help = true,
-            Some(option) if option.contains('=') || option.starts_with('-') => {
+            Some(option) if is_setting(option) || option.starts_with('-') => {
                 parsed.options.push(option.to_string());
             }
             _ if parsed.image.is_some() => bail!("only one image can be opened"),
@@ -28,6 +29,13 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Arguments>
         }
     }
     Ok(parsed)
+}
+
+/// Whether the part before the first `=` has a dot and no slash.
+fn is_setting(argument: &str) -> bool {
+    argument
+        .split_once('=')
+        .is_some_and(|(name, _)| name.contains('.') && !name.contains('/'))
 }
 
 #[cfg(test)]
@@ -53,6 +61,23 @@ mod tests {
 
         let arguments = ["zoom.max=20", "my image.png", "pan.glide_ms=0"];
         assert_eq!(parse_all(&arguments).unwrap(), expected);
+    }
+
+    #[test]
+    fn image_names_can_contain_an_equals_sign() {
+        for image in ["a=b.png", "/home/a=b/c.png", "./photo.v=2.png"] {
+            let arguments = parse_all(&[image]).unwrap();
+
+            assert_eq!(arguments.image, Some(image.into()));
+            assert!(arguments.options.is_empty());
+        }
+    }
+
+    #[test]
+    fn setting_values_can_contain_a_slash() {
+        let option = "picker.copy_command=[\"/usr/bin/wl-copy\"]";
+
+        assert_eq!(parse_all(&[option]).unwrap().options, [option]);
     }
 
     #[test]
