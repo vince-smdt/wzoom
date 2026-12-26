@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.105"
 image = { version = "0.25.10", default-features = false, features = ["png", "pnm", "jpeg"] }
+smithay-client-toolkit = "0.21.1"
