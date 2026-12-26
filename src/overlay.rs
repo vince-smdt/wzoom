@@ -7,13 +7,16 @@ use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_dispatch2, delegate_registry,
     output::{OutputHandler, OutputState},
-    reexports::client::{
-        Connection, QueueHandle,
-        globals::registry_queue_init,
-        protocol::{
-            wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_seat::WlSeat,
-            wl_surface::WlSurface,
+    reexports::{
+        client::{
+            Connection, QueueHandle,
+            globals::registry_queue_init,
+            protocol::{
+                wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_seat::WlSeat,
+                wl_surface::WlSurface,
+            },
         },
+        protocols::wp::viewporter::client::wp_viewport::WpViewport,
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
@@ -31,6 +34,7 @@ use smithay_client_toolkit::{
 };
 
 use crate::renderer::Renderer;
+use crate::scaling::{self, Scale};
 
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
@@ -53,12 +57,16 @@ pub fn run(image: &RgbaImage) -> Result<()> {
     layer.set_size(FULL_OUTPUT_SIZE.0, FULL_OUTPUT_SIZE.1);
     layer.set_exclusive_zone(IGNORE_SPACE_RESERVED_BY_BARS);
     layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+    let viewport = scaling::track(&globals, &qh, layer.wl_surface())?;
     layer.commit();
 
     let mut overlay = Overlay {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
+        viewport,
+        logical_size: None,
+        scale: Scale::default(),
         renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
         keyboard: None,
         result: Ok(()),
@@ -72,10 +80,14 @@ pub fn run(image: &RgbaImage) -> Result<()> {
     overlay.result
 }
 
-struct Overlay {
+pub struct Overlay {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
+    viewport: WpViewport,
+    /// Set by the first `configure`.
+    logical_size: Option<(u32, u32)>,
+    scale: Scale,
     renderer: Renderer,
     keyboard: Option<WlKeyboard>,
     result: Result<()>,
@@ -83,10 +95,29 @@ struct Overlay {
 }
 
 impl Overlay {
-    /// Draws at the given size.
-    fn draw(&mut self, width: u32, height: u32) -> Result<()> {
-        self.renderer
-            .resize(i32::try_from(width)?, i32::try_from(height)?);
+    /// Stores the new scale and redraws.
+    pub fn scale_changed(&mut self, scale: Scale) {
+        self.scale = scale;
+        self.redraw();
+    }
+
+    /// Draws at the current size and scale. Does nothing before the first `configure`.
+    fn redraw(&mut self) {
+        if let Some((width, height)) = self.logical_size
+            && let Err(error) = self.draw(width, height)
+        {
+            self.fail(error);
+        }
+    }
+
+    /// Draws in physical pixels and shows the result at the given logical size.
+    fn draw(&self, width: u32, height: u32) -> Result<()> {
+        self.viewport
+            .set_destination(i32::try_from(width)?, i32::try_from(height)?);
+        self.renderer.resize(
+            i32::try_from(self.scale.to_physical(width))?,
+            i32::try_from(self.scale.to_physical(height))?,
+        );
         self.renderer.draw()
     }
 
@@ -111,10 +142,8 @@ impl LayerShellHandler for Overlay {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
-        let (width, height) = configure.new_size;
-        if let Err(error) = self.draw(width, height) {
-            self.fail(error);
-        }
+        self.logical_size = Some(configure.new_size);
+        self.redraw();
     }
 }
 

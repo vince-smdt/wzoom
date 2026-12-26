@@ -1,6 +1,7 @@
 mod input;
 mod overlay;
 mod renderer;
+mod scaling;
 
 use anyhow::Result;
 
