@@ -170,7 +170,7 @@ impl Viewer {
             image: self.view.image_rect(),
             flashlight: self.mouse_position.and_then(|center| {
                 self.flashlight
-                    .spotlight(center, self.view.screen(), self.scale)
+                    .circle(center, self.view.screen(), self.scale)
             }),
             crosshair: self
                 .mouse_position

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::config::FlashlightConfig;
 use crate::glide::Glide;
-use crate::renderer::Spotlight;
+use crate::renderer::FlashlightCircle;
 use crate::scaling::Scale;
 use crate::transition::Transition;
 
@@ -22,7 +22,7 @@ pub struct Flashlight {
     on: bool,
     /// In logical pixels.
     radius: Glide,
-    /// The openness when the light was last turned on or off.
+    /// The openness when the flashlight was last turned on or off.
     start_openness: f64,
     transition: Transition,
 }
@@ -75,13 +75,18 @@ impl Flashlight {
     }
 
     /// What to draw with the mouse at `center`, in physical pixels. `None` when fully closed.
-    pub fn spotlight(&self, center: [f64; 2], screen: [f64; 2], scale: Scale) -> Option<Spotlight> {
+    pub fn circle(
+        &self,
+        center: [f64; 2],
+        screen: [f64; 2],
+        scale: Scale,
+    ) -> Option<FlashlightCircle> {
         if !self.on && !self.transition.is_running() {
             return None;
         }
         let radius = self.radius.value() * scale.factor();
         let enlargement = (distance_to_farthest_corner(center, screen) / radius).max(1.0);
-        Some(Spotlight {
+        Some(FlashlightCircle {
             center,
             radius: radius * enlargement.powf(OPEN - self.openness()),
             darkness: self.config.darkness,

@@ -25,6 +25,6 @@ font_size = 16              # in pixels
 # Key names are the same as for bindsym in Sway.
 [keys]
 quit = ["Escape", "q"]
-reset_zoom = ["r"]  # zoom out to the whole image
+reset_zoom = ["r"]  # reset the zoom and position
 flashlight = ["f"]  # turn the flashlight on or off
 picker = ["p"]      # turn the color picker on or off

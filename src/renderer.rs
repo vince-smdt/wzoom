@@ -18,7 +18,7 @@ pub struct Scene {
     /// Physical pixels per logical pixel.
     pub scale: f64,
     pub image: ImageRect,
-    pub flashlight: Option<Spotlight>,
+    pub flashlight: Option<FlashlightCircle>,
     pub crosshair: Option<Crosshair>,
     pub label: Option<Label>,
 }
@@ -37,7 +37,7 @@ pub struct Crosshair {
 }
 
 /// A bright circle with the area around it darkened.
-pub struct Spotlight {
+pub struct FlashlightCircle {
     pub center: [f64; 2],
     pub radius: f64,
     /// Darkness ratio outside the circle, from 0 to 1.
