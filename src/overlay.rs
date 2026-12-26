@@ -185,6 +185,10 @@ impl Overlay {
     fn perform(&mut self, action: Action, qh: &QueueHandle<Self>) {
         match action {
             Action::Quit => self.exit = true,
+            Action::ResetZoom => {
+                self.viewer.reset_zoom();
+                self.request_redraw(qh);
+            }
             Action::ToggleFlashlight => {
                 self.viewer.toggle_flashlight();
                 self.request_redraw(qh);

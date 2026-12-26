@@ -34,6 +34,11 @@ impl Glide {
         self.target = value;
     }
 
+    /// Starts moving towards `target`. `advance` performs the movement.
+    pub fn move_to(&mut self, target: f64) {
+        self.target = target;
+    }
+
     /// Multiplies the target by `factor`, keeping it between `min` and `max`.
     pub fn scale_target(&mut self, factor: f64, min: f64, max: f64) {
         self.target = (self.target * factor).clamp(min, max);

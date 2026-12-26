@@ -60,6 +60,11 @@ impl View {
         );
     }
 
+    /// Starts zooming out to the whole image. `advance` performs the movement.
+    pub fn reset_zoom(&mut self) {
+        self.zoom.move_to(self.min_zoom());
+    }
+
     /// Moves the image by `distance`, stopping at its edges.
     pub fn pan(&mut self, distance: [f64; 2]) {
         for axis in [0, 1] {
@@ -213,6 +218,19 @@ mod tests {
 
         zoom_fully(&mut view, [100.0, 100.0], 6.0);
         zoom_fully(&mut view, [3000.0, 2000.0], -20.0);
+
+        assert_eq!(view.image_rect(), WHOLE_SCREEN);
+    }
+
+    #[test]
+    fn reset_zoom_returns_to_the_whole_image() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, [100.0, 100.0], 10.0);
+        view.pan([-500.0, -300.0]);
+
+        view.reset_zoom();
+        assert!(view.is_moving());
+        view.advance(Duration::from_secs(10));
 
         assert_eq!(view.image_rect(), WHOLE_SCREEN);
     }

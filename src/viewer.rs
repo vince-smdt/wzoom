@@ -124,6 +124,10 @@ impl Viewer {
         }
     }
 
+    pub fn reset_zoom(&mut self) {
+        self.view.reset_zoom();
+    }
+
     pub fn is_moving(&self) -> bool {
         self.view.is_moving() || self.flashlight.is_moving() || self.picker.is_moving()
     }

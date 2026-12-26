@@ -10,6 +10,7 @@ use xkbcommon::xkb;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Quit,
+    ResetZoom,
     ToggleFlashlight,
     TogglePicker,
 }
@@ -19,6 +20,7 @@ pub enum Action {
 #[serde(default, deny_unknown_fields)]
 pub struct KeyBindings {
     pub quit: Vec<Key>,
+    pub reset_zoom: Vec<Key>,
     pub flashlight: Vec<Key>,
     pub picker: Vec<Key>,
 }
@@ -27,6 +29,7 @@ impl Default for KeyBindings {
     fn default() -> Self {
         Self {
             quit: vec![Key(Keysym::Escape), Key(Keysym::q)],
+            reset_zoom: vec![Key(Keysym::r)],
             flashlight: vec![Key(Keysym::f)],
             picker: vec![Key(Keysym::p)],
         }
@@ -59,6 +62,7 @@ impl KeyBindings {
     fn bindings(&self) -> impl Iterator<Item = (&Key, Action)> {
         [
             (&self.quit, Action::Quit),
+            (&self.reset_zoom, Action::ResetZoom),
             (&self.flashlight, Action::ToggleFlashlight),
             (&self.picker, Action::TogglePicker),
         ]
@@ -96,6 +100,7 @@ mod tests {
         assert_eq!(bindings.action(Keysym::q), Some(Action::Quit));
         assert_eq!(bindings.action(Keysym::f), Some(Action::ToggleFlashlight));
         assert_eq!(bindings.action(Keysym::p), Some(Action::TogglePicker));
+        assert_eq!(bindings.action(Keysym::r), Some(Action::ResetZoom));
         assert_eq!(bindings.action(Keysym::x), None);
     }
 
