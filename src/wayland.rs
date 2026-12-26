@@ -165,7 +165,7 @@ impl Overlay {
         self.viewport
             .set_destination(i32::try_from(width)?, i32::try_from(height)?);
         let screen = [width, height].map(|length| self.scale.to_physical(length));
-        self.viewer.set_screen(screen);
+        self.viewer.set_screen(screen, self.scale);
         self.advance_animations();
         self.renderer
             .resize(i32::try_from(screen[0])?, i32::try_from(screen[1])?);
@@ -174,7 +174,7 @@ impl Overlay {
             .frame(qh, FrameCallbackData(self.surface.clone()));
         self.frame_requested = true;
         self.redraw_needed = false;
-        self.renderer.draw(self.viewer.scene(self.scale))
+        self.renderer.draw(self.viewer.scene())
     }
 
     /// Moves the animations by the time passed since the previous frame.

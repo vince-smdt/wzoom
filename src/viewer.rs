@@ -13,12 +13,13 @@ use crate::renderer::{Crosshair, Label, Scene};
 use crate::scaling::Scale;
 use crate::view::View;
 
-/// Moving farther than this with the button held is a drag instead of a click.
-const MAX_CLICK_DISTANCE: f64 = 6.0;
+/// Moving farther than this with the button held is a drag instead of a click. In logical pixels.
+const MAX_CLICK_DISTANCE: f64 = 4.0;
 
 pub struct Viewer {
     image: RgbaImage,
     view: View,
+    scale: Scale,
     flashlight: Flashlight,
     picker: Picker,
     /// Set once the mouse is over the overlay.
@@ -42,6 +43,7 @@ impl Viewer {
     ) -> Self {
         Self {
             view: View::new([image.width(), image.height()], zoom),
+            scale: Scale::default(),
             image,
             flashlight: Flashlight::new(flashlight),
             picker: Picker::new(picker),
@@ -51,8 +53,9 @@ impl Viewer {
         }
     }
 
-    pub fn set_screen(&mut self, screen: [u32; 2]) {
+    pub fn set_screen(&mut self, screen: [u32; 2], scale: Scale) {
         self.view.set_screen(screen);
+        self.scale = scale;
     }
 
     pub fn button_pressed(&mut self) {
@@ -107,7 +110,7 @@ impl Viewer {
             && let Some(previous) = previous
         {
             let [x, y] = [0, 1].map(|axis| position[axis] - press.start[axis]);
-            press.is_drag |= x.hypot(y) > MAX_CLICK_DISTANCE;
+            press.is_drag |= x.hypot(y) > MAX_CLICK_DISTANCE * self.scale.factor();
             self.view
                 .pan([0, 1].map(|axis| position[axis] - previous[axis]));
         }
@@ -139,17 +142,19 @@ impl Viewer {
         self.picker.advance(elapsed);
     }
 
-    pub fn scene(&self, scale: Scale) -> Scene {
+    pub fn scene(&self) -> Scene {
         Scene {
+            scale: self.scale.factor(),
             image: self.view.image_rect(),
-            flashlight: self
-                .mouse_position
-                .and_then(|center| self.flashlight.spotlight(center, self.view.screen(), scale)),
+            flashlight: self.mouse_position.and_then(|center| {
+                self.flashlight
+                    .spotlight(center, self.view.screen(), self.scale)
+            }),
             crosshair: self
                 .mouse_position
                 .filter(|_| self.picker.is_on())
                 .map(|position| self.crosshair(position)),
-            label: self.label(scale),
+            label: self.label(),
         }
     }
 
@@ -159,26 +164,20 @@ impl Viewer {
             Some(pixel) => (self.view.pixel_center(pixel), self.view.zoom()),
             None => (position, 0.0),
         };
-        Crosshair {
-            center: center.map(|position| position as f32),
-            pixel_size: pixel_size as f32,
-        }
+        Crosshair { center, pixel_size }
     }
 
-    fn label(&self, scale: Scale) -> Option<Label> {
+    fn label(&self) -> Option<Label> {
         let crosshair = self.crosshair(self.mouse_position?);
-        let image = self.picker.label(self.color_under_mouse(), scale)?;
+        let image = self.picker.label(self.color_under_mouse(), self.scale)?;
         let top_left = picker::label_position(
             [image.width(), image.height()],
-            crosshair.center.map(f64::from),
-            f64::from(crosshair.pixel_size),
+            crosshair.center,
+            crosshair.pixel_size,
             self.view.screen(),
-            scale,
+            self.scale,
         );
-        Some(Label {
-            top_left: top_left.map(|position| position as f32),
-            image,
-        })
+        Some(Label { top_left, image })
     }
 
     fn color_under_mouse(&self) -> Option<Rgb<u8>> {
@@ -204,7 +203,7 @@ mod tests {
             FlashlightConfig::default(),
             PickerConfig::default(),
         );
-        viewer.set_screen([1000, 1000]);
+        viewer.set_screen([1000, 1000], Scale::default());
         viewer.mouse_moved([500.0, 500.0]);
         viewer
     }
@@ -214,16 +213,16 @@ mod tests {
         viewer.advance(Duration::from_secs(10));
     }
 
-    fn image_width(viewer: &Viewer) -> f32 {
-        viewer.scene(Scale::default()).image.size[0]
+    fn image_width(viewer: &Viewer) -> f64 {
+        viewer.scene().image.size[0]
     }
 
-    fn image_left(viewer: &Viewer) -> f32 {
-        viewer.scene(Scale::default()).image.top_left[0]
+    fn image_left(viewer: &Viewer) -> f64 {
+        viewer.scene().image.top_left[0]
     }
 
-    fn flashlight_radius(viewer: &Viewer) -> f32 {
-        let scene = viewer.scene(Scale::default());
+    fn flashlight_radius(viewer: &Viewer) -> f64 {
+        let scene = viewer.scene();
         scene.flashlight.expect("the flashlight is off").radius
     }
 
@@ -234,7 +233,7 @@ mod tests {
 
         scroll(&mut viewer, 1.0);
 
-        assert_eq!(image_width(&viewer), 1.25);
+        assert_eq!(image_width(&viewer), 1250.0);
         assert_eq!(flashlight_radius(&viewer), 150.0);
     }
 
@@ -246,7 +245,7 @@ mod tests {
 
         scroll(&mut viewer, 1.0);
 
-        assert_eq!(image_width(&viewer), 1.0);
+        assert_eq!(image_width(&viewer), 1000.0);
         assert_eq!(flashlight_radius(&viewer), 120.0);
 
         scroll(&mut viewer, -2.0);
@@ -262,7 +261,7 @@ mod tests {
         viewer.toggle_flashlight();
         viewer.advance(Duration::from_secs(10));
 
-        assert_eq!(image_width(&viewer), 1.25);
+        assert_eq!(image_width(&viewer), 1250.0);
         assert_eq!(flashlight_radius(&viewer), 150.0);
     }
 
@@ -277,22 +276,22 @@ mod tests {
 
         viewer.button_pressed();
         assert!(viewer.mouse_moved([700.0, 500.0]));
-        assert!((image_left(&viewer) - (start + 0.1)).abs() < 1e-6);
+        assert!((image_left(&viewer) - (start + 100.0)).abs() < 1e-6);
 
         viewer.button_released();
         assert!(!viewer.mouse_moved([500.0, 500.0]));
-        assert!((image_left(&viewer) - (start + 0.1)).abs() < 1e-6);
+        assert!((image_left(&viewer) - (start + 100.0)).abs() < 1e-6);
     }
 
     #[test]
     fn flashlight_follows_the_mouse() {
         let mut viewer = viewer();
-        assert!(viewer.scene(Scale::default()).flashlight.is_none());
+        assert!(viewer.scene().flashlight.is_none());
 
         viewer.toggle_flashlight();
         assert!(viewer.mouse_moved([200.0, 300.0]));
 
-        let flashlight = viewer.scene(Scale::default()).flashlight.unwrap();
+        let flashlight = viewer.scene().flashlight.unwrap();
         assert_eq!(flashlight.center, [200.0, 300.0]);
     }
 
@@ -344,7 +343,7 @@ mod tests {
     #[test]
     fn click_outside_the_image_picks_nothing() {
         let mut viewer = viewer();
-        viewer.set_screen([2000, 1000]);
+        viewer.set_screen([2000, 1000], Scale::default());
         viewer.toggle_picker().unwrap();
         viewer.mouse_moved([100.0, 500.0]);
 
@@ -356,12 +355,12 @@ mod tests {
     #[test]
     fn crosshair_marks_the_center_of_the_pixel() {
         let mut viewer = viewer();
-        assert!(viewer.scene(Scale::default()).crosshair.is_none());
+        assert!(viewer.scene().crosshair.is_none());
 
         viewer.toggle_picker().unwrap();
         assert!(viewer.mouse_moved([200.9, 300.1]));
 
-        let crosshair = viewer.scene(Scale::default()).crosshair.unwrap();
+        let crosshair = viewer.scene().crosshair.unwrap();
         assert_eq!(crosshair.center, [200.5, 300.5]);
         assert_eq!(crosshair.pixel_size, 1.0);
     }
@@ -369,12 +368,12 @@ mod tests {
     #[test]
     fn label_follows_the_mouse() {
         let mut viewer = viewer();
-        assert!(viewer.scene(Scale::default()).label.is_none());
+        assert!(viewer.scene().label.is_none());
 
         viewer.toggle_picker().unwrap();
-        let before = viewer.scene(Scale::default()).label.unwrap();
+        let before = viewer.scene().label.unwrap();
         viewer.mouse_moved([510.0, 520.0]);
-        let after = viewer.scene(Scale::default()).label.unwrap();
+        let after = viewer.scene().label.unwrap();
 
         assert_eq!(after.top_left[0] - before.top_left[0], 10.0);
         assert_eq!(after.top_left[1] - before.top_left[1], 20.0);
@@ -386,7 +385,7 @@ mod tests {
         viewer.mouse_moved([100.0, 200.0]);
 
         viewer.toggle_flashlight();
-        assert_eq!(flashlight_radius(&viewer), 900_f32.hypot(800.0));
+        assert_eq!(flashlight_radius(&viewer), 900_f64.hypot(800.0));
 
         viewer.advance(FlashlightConfig::default().toggle);
         assert_eq!(flashlight_radius(&viewer), 150.0);
@@ -404,7 +403,7 @@ mod tests {
         closing.toggle_flashlight();
 
         for _ in 0..10 {
-            let shrunk = 500_f32.hypot(500.0) / flashlight_radius(&opening);
+            let shrunk = 500_f64.hypot(500.0) / flashlight_radius(&opening);
             let grown = flashlight_radius(&closing) / 150.0;
             assert!((shrunk - grown).abs() < 0.001);
             opening.advance(duration / 10);
@@ -413,7 +412,7 @@ mod tests {
 
         opening.advance(duration);
         closing.advance(duration);
-        assert!(closing.scene(Scale::default()).flashlight.is_none());
+        assert!(closing.scene().flashlight.is_none());
         assert!(!closing.is_moving() && !opening.is_moving());
     }
 
@@ -443,7 +442,21 @@ mod tests {
         assert!(!viewer.is_moving());
 
         viewer.toggle_flashlight();
-        assert!(viewer.scene(Scale::default()).flashlight.is_none());
+        assert!(viewer.scene().flashlight.is_none());
         assert!(!viewer.is_moving());
+    }
+
+    #[test]
+    fn click_distance_follows_the_scale() {
+        for (units, is_click) in [(120, false), (240, true)] {
+            let mut viewer = viewer();
+            viewer.set_screen([1000, 1000], Scale::from_units(units));
+            viewer.toggle_picker().unwrap();
+
+            viewer.button_pressed();
+            viewer.mouse_moved([506.0, 500.0]);
+
+            assert_eq!(viewer.button_released().is_some(), is_click);
+        }
     }
 }

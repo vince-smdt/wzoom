@@ -7,41 +7,41 @@ use image::RgbaImage;
 use crate::view::ImageRect;
 use crate::wayland::egl::EglSurface;
 
-const HIDDEN: [f32; 2] = [0.0, 0.0];
 const SCREEN_CORNERS: i32 = 4;
 
 /// Texture slots, which let the shader use two images at once.
 const IMAGE_SLOT: u32 = 0;
 const LABEL_SLOT: u32 = 1;
 
-/// Everything shown in one frame.
+/// Everything shown in one frame. Positions and sizes are in physical pixels.
 pub struct Scene {
+    /// Physical pixels per logical pixel.
+    pub scale: f64,
     pub image: ImageRect,
     pub flashlight: Option<Spotlight>,
     pub crosshair: Option<Crosshair>,
     pub label: Option<Label>,
 }
 
-/// An image drawn above everything else, at a position in physical pixels.
+/// An image drawn above everything else.
 pub struct Label {
-    pub top_left: [f32; 2],
+    pub top_left: [f64; 2],
     pub image: RgbaImage,
 }
 
-/// Two lines across the screen and an outline around one image pixel, in physical pixels.
+/// Two lines across the screen and an outline around one image pixel.
 pub struct Crosshair {
-    pub center: [f32; 2],
+    pub center: [f64; 2],
     /// Size of the outlined image pixel, or 0 for no outline.
-    pub pixel_size: f32,
+    pub pixel_size: f64,
 }
 
-/// A bright circle, in physical pixels, with the area around it darkened.
-#[derive(Default)]
+/// A bright circle with the area around it darkened.
 pub struct Spotlight {
-    pub center: [f32; 2],
-    pub radius: f32,
+    pub center: [f64; 2],
+    pub radius: f64,
     /// Darkness ratio outside the circle, from 0 to 1.
-    pub darkness: f32,
+    pub darkness: f64,
 }
 
 pub struct Renderer {
@@ -55,12 +55,15 @@ struct Uniforms {
     image_top_left: glow::UniformLocation,
     image_size: glow::UniformLocation,
     screen_size: glow::UniformLocation,
+    scale: glow::UniformLocation,
+    flashlight_visible: glow::UniformLocation,
     flashlight_center: glow::UniformLocation,
     flashlight_radius: glow::UniformLocation,
     flashlight_darkness: glow::UniformLocation,
     crosshair_visible: glow::UniformLocation,
     crosshair_center: glow::UniformLocation,
     crosshair_pixel_size: glow::UniformLocation,
+    label_visible: glow::UniformLocation,
     label_top_left: glow::UniformLocation,
     label_size: glow::UniformLocation,
 }
@@ -76,12 +79,15 @@ impl Uniforms {
             image_top_left: find("image_top_left")?,
             image_size: find("image_size")?,
             screen_size: find("screen_size")?,
+            scale: find("scale")?,
+            flashlight_visible: find("flashlight_visible")?,
             flashlight_center: find("flashlight_center")?,
             flashlight_radius: find("flashlight_radius")?,
             flashlight_darkness: find("flashlight_darkness")?,
             crosshair_visible: find("crosshair_visible")?,
             crosshair_center: find("crosshair_center")?,
             crosshair_pixel_size: find("crosshair_pixel_size")?,
+            label_visible: find("label_visible")?,
             label_top_left: find("label_top_left")?,
             label_size: find("label_size")?,
         })
@@ -112,58 +118,56 @@ impl Renderer {
     pub fn resize(&self, width: i32, height: i32) {
         self.surface.resize(width, height);
         // SAFETY: the OpenGL context is current.
-        unsafe {
-            self.gl.viewport(0, 0, width, height);
-            self.gl.uniform_2_f32(
-                Some(&self.uniforms.screen_size),
-                width as f32,
-                height as f32,
-            );
-        }
+        unsafe { self.gl.viewport(0, 0, width, height) };
+        self.set_pair(&self.uniforms.screen_size, [width, height].map(f64::from));
     }
 
     /// Draws the scene and presents the frame.
     pub fn draw(&self, scene: Scene) -> Result<()> {
-        let flashlight = scene.flashlight.unwrap_or_default();
-        let (gl, uniforms) = (&self.gl, &self.uniforms);
-        let set_pair = |location, [x, y]: [f32; 2]| {
-            // SAFETY: the OpenGL context is current.
-            unsafe { gl.uniform_2_f32(Some(location), x, y) };
-        };
-        let set_number = |location, value| {
-            // SAFETY: the OpenGL context is current.
-            unsafe { gl.uniform_1_f32(Some(location), value) };
-        };
-        set_pair(&uniforms.image_top_left, scene.image.top_left);
-        set_pair(&uniforms.image_size, scene.image.size);
-        set_pair(&uniforms.flashlight_center, flashlight.center);
-        set_number(&uniforms.flashlight_radius, flashlight.radius);
-        set_number(&uniforms.flashlight_darkness, flashlight.darkness);
+        let uniforms = &self.uniforms;
+        self.set_number(&uniforms.scale, scene.scale);
+        self.set_pair(&uniforms.image_top_left, scene.image.top_left);
+        self.set_pair(&uniforms.image_size, scene.image.size);
 
-        // SAFETY: the OpenGL context is current.
-        unsafe {
-            gl.uniform_1_i32(
-                Some(&uniforms.crosshair_visible),
-                scene.crosshair.is_some().into(),
-            );
+        self.set_flag(&uniforms.flashlight_visible, scene.flashlight.is_some());
+        if let Some(flashlight) = scene.flashlight {
+            self.set_pair(&uniforms.flashlight_center, flashlight.center);
+            self.set_number(&uniforms.flashlight_radius, flashlight.radius);
+            self.set_number(&uniforms.flashlight_darkness, flashlight.darkness);
         }
+
+        self.set_flag(&uniforms.crosshair_visible, scene.crosshair.is_some());
         if let Some(crosshair) = scene.crosshair {
-            set_pair(&uniforms.crosshair_center, crosshair.center);
-            set_number(&uniforms.crosshair_pixel_size, crosshair.pixel_size);
+            self.set_pair(&uniforms.crosshair_center, crosshair.center);
+            self.set_number(&uniforms.crosshair_pixel_size, crosshair.pixel_size);
         }
 
+        self.set_flag(&uniforms.label_visible, scene.label.is_some());
         if let Some(label) = scene.label {
-            upload(gl, LABEL_SLOT, &label.image)?;
+            upload(&self.gl, LABEL_SLOT, &label.image)?;
             let size = [label.image.width(), label.image.height()];
-            set_pair(&uniforms.label_top_left, label.top_left);
-            set_pair(&uniforms.label_size, size.map(|length| length as f32));
-        } else {
-            set_pair(&uniforms.label_size, HIDDEN);
+            self.set_pair(&uniforms.label_top_left, label.top_left);
+            self.set_pair(&uniforms.label_size, size.map(f64::from));
         }
 
         // SAFETY: the OpenGL context is current.
-        unsafe { gl.draw_arrays(glow::TRIANGLE_STRIP, 0, SCREEN_CORNERS) };
+        unsafe { self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, SCREEN_CORNERS) };
         self.surface.present()
+    }
+
+    fn set_pair(&self, uniform: &glow::UniformLocation, [x, y]: [f64; 2]) {
+        // SAFETY: the OpenGL context is current.
+        unsafe { self.gl.uniform_2_f32(Some(uniform), x as f32, y as f32) };
+    }
+
+    fn set_number(&self, uniform: &glow::UniformLocation, value: f64) {
+        // SAFETY: the OpenGL context is current.
+        unsafe { self.gl.uniform_1_f32(Some(uniform), value as f32) };
+    }
+
+    fn set_flag(&self, uniform: &glow::UniformLocation, value: bool) {
+        // SAFETY: the OpenGL context is current.
+        unsafe { self.gl.uniform_1_i32(Some(uniform), value.into()) };
     }
 }
 

@@ -7,12 +7,11 @@ use crate::glide::Glide;
 
 const ACTUAL_SIZE: f64 = 1.0;
 
-/// Where the image is drawn, as fractions of the screen: `[0, 0]` is the top left, `[1, 1]` the
-/// bottom right.
+/// Where the image is drawn on the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageRect {
-    pub top_left: [f32; 2],
-    pub size: [f32; 2],
+    pub top_left: [f64; 2],
+    pub size: [f64; 2],
 }
 
 pub struct View {
@@ -116,9 +115,8 @@ impl View {
 
     pub fn image_rect(&self) -> ImageRect {
         ImageRect {
-            top_left: [0, 1].map(|axis| (self.top_left[axis] / self.screen[axis]) as f32),
-            size: [0, 1]
-                .map(|axis| (self.image[axis] * self.zoom.value() / self.screen[axis]) as f32),
+            top_left: self.top_left,
+            size: self.image.map(|length| length * self.zoom.value()),
         }
     }
 
@@ -147,7 +145,7 @@ mod tests {
     const CENTER: [f64; 2] = [1920.0, 1080.0];
     const WHOLE_SCREEN: ImageRect = ImageRect {
         top_left: [0.0, 0.0],
-        size: [1.0, 1.0],
+        size: [3840.0, 2160.0],
     };
 
     fn view(image: [u32; 2]) -> View {

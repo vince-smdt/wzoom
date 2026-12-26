@@ -82,9 +82,9 @@ impl Flashlight {
         let radius = self.radius.value() * scale.factor();
         let enlargement = (distance_to_farthest_corner(center, screen) / radius).max(1.0);
         Some(Spotlight {
-            center: center.map(|position| position as f32),
-            radius: (radius * enlargement.powf(OPEN - self.openness())) as f32,
-            darkness: self.config.darkness as f32,
+            center,
+            radius: radius * enlargement.powf(OPEN - self.openness()),
+            darkness: self.config.darkness,
         })
     }
 }
