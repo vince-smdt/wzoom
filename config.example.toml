@@ -6,8 +6,10 @@ smoothing_ms = 40  # duration of the zoom animation
 max = 64.0         # maximum zoom factor
 
 [flashlight]
-radius = 150    # radius of the bright circle in pixels
-darkness = 0.8  # darkness ratio outside the circle, from 0 to 1
+radius = 150       # radius of the bright circle in pixels
+step = 1.25        # radius factor per scroll step with Ctrl held
+smoothing_ms = 40  # duration of the resize animation
+darkness = 0.8     # darkness ratio outside the circle, from 0 to 1
 
 # Key names are the same as for bindsym in Sway.
 [keys]

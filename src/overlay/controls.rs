@@ -85,10 +85,11 @@ impl KeyboardHandler for Overlay {
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
         _: u32,
-        _: Modifiers,
+        modifiers: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.ctrl_held = modifiers.ctrl;
     }
 }
 
@@ -110,7 +111,12 @@ impl PointerHandler for Overlay {
                     self.mouse_moved(cursor, qh);
                 }
                 PointerEventKind::Axis { vertical, .. } => {
-                    self.view.zoom_at(cursor, -scroll_steps_down(vertical));
+                    let steps = scroll_steps_up(vertical);
+                    if self.ctrl_held && self.flashlight.is_on() {
+                        self.flashlight.resize(steps);
+                    } else {
+                        self.view.zoom_at(cursor, steps);
+                    }
                     self.request_redraw(qh);
                 }
                 PointerEventKind::Press {
@@ -143,12 +149,13 @@ impl Overlay {
     }
 }
 
-fn scroll_steps_down(scroll: &AxisScroll) -> f64 {
-    if scroll.value120 == 0 {
+fn scroll_steps_up(scroll: &AxisScroll) -> f64 {
+    let steps_down = if scroll.value120 == 0 {
         scroll.absolute / TOUCHPAD_PIXELS_PER_SCROLL_STEP
     } else {
         f64::from(scroll.value120) / WHEEL_UNITS_PER_SCROLL_STEP
-    }
+    };
+    -steps_down
 }
 
 impl SeatHandler for Overlay {

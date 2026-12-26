@@ -1,5 +1,6 @@
 mod config;
 mod flashlight;
+mod glide;
 mod input;
 mod keys;
 mod mouse_focus;

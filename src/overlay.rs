@@ -86,6 +86,7 @@ pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
         pointer: None,
         mouse_position: None,
         dragging: false,
+        ctrl_held: false,
         cursor_shapes,
         mouse_focus: MouseFocus::bind(&globals, &qh)?,
         result: Ok(()),
@@ -120,13 +121,14 @@ pub struct Overlay {
     /// In physical pixels. Set once the mouse is over the overlay.
     mouse_position: Option<[f64; 2]>,
     dragging: bool,
+    ctrl_held: bool,
     cursor_shapes: CursorShapeManager,
     mouse_focus: MouseFocus,
     result: Result<()>,
     /// Set until the compositor is ready for the next frame.
     frame_requested: bool,
     redraw_needed: bool,
-    /// When the previous frame was drawn, if the view is still moving.
+    /// When the previous frame was drawn, if something is still moving.
     previous_frame: Option<Instant>,
     exit: bool,
 }
@@ -163,7 +165,7 @@ impl Overlay {
             .set_destination(i32::try_from(width)?, i32::try_from(height)?);
         let screen = [width, height].map(|length| self.scale.to_physical(length));
         self.view.set_screen(screen);
-        self.advance_view();
+        self.advance_animations();
         self.renderer
             .resize(i32::try_from(screen[0])?, i32::try_from(screen[1])?);
 
@@ -179,13 +181,18 @@ impl Overlay {
         })
     }
 
-    /// Moves the view by the time passed since the previous frame.
-    fn advance_view(&mut self) {
+    fn is_moving(&self) -> bool {
+        self.view.is_moving() || self.flashlight.is_moving()
+    }
+
+    /// Moves the animations by the time passed since the previous frame.
+    fn advance_animations(&mut self) {
         let now = Instant::now();
         if let Some(previous) = self.previous_frame {
             self.view.advance(now - previous);
+            self.flashlight.advance(now - previous);
         }
-        self.previous_frame = self.view.is_moving().then_some(now);
+        self.previous_frame = self.is_moving().then_some(now);
     }
 
     fn perform(&mut self, action: Action, qh: &QueueHandle<Self>) {
@@ -246,7 +253,7 @@ impl CompositorHandler for Overlay {
     /// Called when the compositor is ready for the next frame.
     fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &WlSurface, _: u32) {
         self.frame_requested = false;
-        if self.redraw_needed || self.view.is_moving() {
+        if self.redraw_needed || self.is_moving() {
             self.redraw(qh);
         }
     }

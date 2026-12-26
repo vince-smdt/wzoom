@@ -50,6 +50,10 @@ impl ZoomConfig {
 pub struct FlashlightConfig {
     /// Radius of the bright circle in logical pixels.
     pub radius: f64,
+    /// Radius factor per scroll step.
+    pub step: f64,
+    /// Each time this passes, the remaining radius change shrinks to about a third.
+    pub smoothing_ms: u32,
     /// Darkness ratio outside the circle, from 0 to 1.
     pub darkness: f64,
 }
@@ -58,8 +62,16 @@ impl Default for FlashlightConfig {
     fn default() -> Self {
         Self {
             radius: 150.0,
+            step: 1.25,
+            smoothing_ms: 40,
             darkness: 0.8,
         }
+    }
+}
+
+impl FlashlightConfig {
+    pub fn smoothing(&self) -> Duration {
+        Duration::from_millis(self.smoothing_ms.into())
     }
 }
 
@@ -97,10 +109,19 @@ fn parse(text: &str) -> Result<Config> {
         max.is_finite() && max >= 1.0,
         "zoom.max must be at least 1, but is {max}"
     );
-    let FlashlightConfig { radius, darkness } = config.flashlight;
+    let FlashlightConfig {
+        radius,
+        step,
+        darkness,
+        ..
+    } = config.flashlight;
     ensure!(
         radius.is_finite() && radius > 0.0,
         "flashlight.radius must be greater than 0, but is {radius}"
+    );
+    ensure!(
+        step.is_finite() && step > 1.0,
+        "flashlight.step must be greater than 1, but is {step}"
     );
     ensure!(
         (0.0..=1.0).contains(&darkness),
@@ -147,6 +168,10 @@ mod tests {
             (
                 "[flashlight]\nradius = 0",
                 "flashlight.radius must be greater",
+            ),
+            (
+                "[flashlight]\nstep = 1",
+                "flashlight.step must be greater than 1",
             ),
             (
                 "[flashlight]\ndarkness = 80",
