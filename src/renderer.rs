@@ -1,14 +1,11 @@
-//! Draws an image on a Wayland surface with OpenGL ES 3.
-
-mod egl;
+//! Draws the scene with OpenGL ES 3.
 
 use anyhow::{Context, Result, anyhow, bail};
-use egl::EglSurface;
 use glow::HasContext;
 use image::RgbaImage;
-use smithay_client_toolkit::reexports::client::{Connection, protocol::wl_surface::WlSurface};
 
 use crate::view::ImageRect;
+use crate::wayland::egl::EglSurface;
 
 const HIDDEN: [f32; 2] = [0.0, 0.0];
 const SCREEN_CORNERS: i32 = 4;
@@ -92,12 +89,8 @@ impl Uniforms {
 }
 
 impl Renderer {
-    /// Creates an OpenGL context for `wl_surface`, makes it current on this thread, and uploads
-    /// `image` to the GPU.
-    ///
-    /// The renderer must be dropped before `wl_surface` is destroyed.
-    pub fn new(connection: &Connection, wl_surface: &WlSurface, image: &RgbaImage) -> Result<Self> {
-        let surface = EglSurface::new(connection, wl_surface)?;
+    /// Prepares to draw on `surface`, and uploads `image` to the GPU.
+    pub fn new(surface: EglSurface, image: &RgbaImage) -> Result<Self> {
         let gl = surface.load_opengl();
         create_texture(&gl, IMAGE_SLOT)?;
         create_texture(&gl, LABEL_SLOT)?;

@@ -6,7 +6,7 @@ use smithay_client_toolkit::reexports::{
     protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
 };
 
-use crate::overlay::{NoEvents, Overlay};
+use super::{NoEvents, Overlay};
 
 pub struct MouseFocus {
     virtual_pointers: ZwlrVirtualPointerManagerV1,

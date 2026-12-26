@@ -2,6 +2,9 @@
 //! until the user quits.
 
 mod controls;
+pub mod egl;
+mod mouse_focus;
+mod scale_events;
 
 use std::time::Instant;
 
@@ -38,10 +41,11 @@ use smithay_client_toolkit::{
 use crate::clipboard;
 use crate::config::{Config, PickerConfig};
 use crate::keys::{Action, KeyBindings};
-use crate::mouse_focus::MouseFocus;
 use crate::renderer::Renderer;
-use crate::scaling::{self, Scale};
+use crate::scaling::Scale;
 use crate::viewer::Viewer;
+use egl::EglSurface;
+use mouse_focus::MouseFocus;
 
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
@@ -67,10 +71,10 @@ pub fn run(image: RgbaImage, config: Config) -> Result<()> {
     layer.set_size(FULL_OUTPUT_SIZE.0, FULL_OUTPUT_SIZE.1);
     layer.set_exclusive_zone(IGNORE_SPACE_RESERVED_BY_BARS);
     layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-    let viewport = scaling::track(&globals, &qh, layer.wl_surface())?;
+    let viewport = scale_events::track(&globals, &qh, layer.wl_surface())?;
     layer.commit();
 
-    let renderer = Renderer::new(&connection, layer.wl_surface(), &image)?;
+    let renderer = Renderer::new(EglSurface::new(&connection, layer.wl_surface())?, &image)?;
     let mut overlay = Overlay {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
