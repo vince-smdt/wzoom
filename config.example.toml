@@ -3,7 +3,7 @@
 [zoom]
 step = 1.25        # zoom factor per scroll step
 smoothing_ms = 150 # duration of the zoom animation
-min = 0.5          # minimum zoom, relative to the starting size
+min = 0.5          # minimum zoom, relative to the starting size, also sets the pan limits
 max = 64.0         # maximum zoom factor
 
 [pan]

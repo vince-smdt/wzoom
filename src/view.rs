@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::config::ZoomConfig;
 use crate::glide::Glide;
+use crate::transition::Transition;
 
 const ACTUAL_SIZE: f64 = 1.0;
 
@@ -24,6 +25,18 @@ pub struct View {
     zoom_center: [f64; 2],
     /// Screen position of the top left corner of the image.
     top_left: [f64; 2],
+    /// The zoom that `top_left` was calculated for.
+    placed_zoom: f64,
+    /// Set while the image returns to its starting place.
+    reset: Option<Reset>,
+}
+
+/// A movement to the starting size in the middle of the screen.
+struct Reset {
+    transition: Transition,
+    start_zoom: f64,
+    /// Distance from the middle at the start.
+    offset: [f64; 2],
 }
 
 impl View {
@@ -34,6 +47,8 @@ impl View {
             zoom: Glide::new(ACTUAL_SIZE, config.smoothing),
             zoom_center: [0.0; 2],
             top_left: [0.0; 2],
+            placed_zoom: ACTUAL_SIZE,
+            reset: None,
             config,
         }
     }
@@ -43,51 +58,65 @@ impl View {
         let screen = screen.map(f64::from);
         if screen != self.screen {
             self.screen = screen;
+            self.reset = None;
             self.zoom.jump_to(self.start_zoom());
-            self.keep_on_screen();
+            self.placed_zoom = self.zoom.value();
+            self.top_left = self.centered();
         }
     }
 
     /// Starts zooming in for positive `scroll_steps` and out for negative, keeping the image point
     /// under `cursor` in place. `advance` performs the movement.
     pub fn zoom_at(&mut self, cursor: [f64; 2], scroll_steps: f64) {
+        self.reset = None;
         self.zoom_center = cursor;
         self.zoom.scale_target(
             self.config.step.powf(scroll_steps),
-            self.start_zoom() * self.config.min,
+            self.min_zoom(),
             self.config.max,
         );
+        self.place();
     }
 
-    /// Starts zooming to the starting size, which shows the whole image. `advance` performs the movement.
+    /// Starts moving to the starting size in the middle of the screen. `advance` performs the
+    /// movement.
     pub fn reset_zoom(&mut self) {
+        let centered = self.centered();
+        let mut transition = Transition::new(self.config.smoothing);
+        transition.restart();
+        self.reset = Some(Reset {
+            transition,
+            start_zoom: self.zoom.value(),
+            offset: [0, 1].map(|axis| self.top_left[axis] - centered[axis]),
+        });
         self.zoom.move_to(self.start_zoom());
+        self.place();
     }
 
-    /// Moves the image by `distance`, stopping at its edges.
+    /// Moves the image by `distance`, stopping at the pan limits. Does nothing during a reset.
     pub fn pan(&mut self, distance: [f64; 2]) {
+        if self.reset.is_some() {
+            return;
+        }
         for axis in [0, 1] {
             self.top_left[axis] += distance[axis];
             self.zoom_center[axis] += distance[axis];
         }
-        self.keep_on_screen();
+        self.keep_in_limits();
     }
 
     pub fn is_moving(&self) -> bool {
-        self.zoom.is_moving()
+        self.zoom.is_moving() || self.reset.is_some()
     }
 
     /// Moves the zoom by the amount due after `elapsed`, keeping the image point at `zoom_center`
     /// in place.
     pub fn advance(&mut self, elapsed: Duration) {
-        let previous_zoom = self.zoom.value();
         self.zoom.advance(elapsed);
-
-        let ratio = self.zoom.value() / previous_zoom;
-        for (top_left, center) in self.top_left.iter_mut().zip(self.zoom_center) {
-            *top_left = center - (center - *top_left) * ratio;
+        if let Some(reset) = &mut self.reset {
+            reset.transition.advance(elapsed);
         }
-        self.keep_on_screen();
+        self.place();
     }
 
     pub fn screen(&self) -> [f64; 2] {
@@ -126,16 +155,58 @@ impl View {
         horizontal.min(vertical).min(ACTUAL_SIZE)
     }
 
-    /// Keeps the image covering its starting area in the middle of the screen, or inside that area
-    /// when it is smaller.
-    fn keep_on_screen(&mut self) {
+    fn min_zoom(&self) -> f64 {
+        self.start_zoom() * self.config.min
+    }
+
+    /// The top left corner that puts the image in the middle of the screen.
+    fn centered(&self) -> [f64; 2] {
+        [0, 1].map(|axis| {
+            let space = self.screen[axis] - self.image[axis] * self.zoom.value();
+            (space / 2.0).round()
+        })
+    }
+
+    /// Calculates `top_left` for the current zoom.
+    fn place(&mut self) {
+        let zoom = self.zoom.value();
+        if let Some(reset) = &self.reset {
+            let remaining = reset.remaining(zoom, self.start_zoom());
+            let centered = self.centered();
+            self.top_left = [0, 1].map(|axis| centered[axis] + reset.offset[axis] * remaining);
+            if !self.zoom.is_moving() && !reset.transition.is_running() {
+                self.reset = None;
+            }
+        } else {
+            let ratio = zoom / self.placed_zoom;
+            for (top_left, center) in self.top_left.iter_mut().zip(self.zoom_center) {
+                *top_left = center - (center - *top_left) * ratio;
+            }
+        }
+        self.placed_zoom = zoom;
+        self.keep_in_limits();
+    }
+
+    /// Keeps the screen inside the area that is visible when fully zoomed out.
+    fn keep_in_limits(&mut self) {
+        let growth = self.zoom.value() / self.min_zoom();
         for axis in [0, 1] {
-            let start_length = self.image[axis] * self.start_zoom();
-            let start = ((self.screen[axis] - start_length) / 2.0).round();
-            let growth = self.image[axis] * self.zoom.value() - start_length;
-            let other_end = start - growth;
+            let smallest = self.image[axis] * self.min_zoom();
+            let margin = ((self.screen[axis] - smallest) / 2.0).round() * growth;
+            let other_end = self.screen[axis] - self.image[axis] * self.zoom.value() - margin;
             self.top_left[axis] =
-                self.top_left[axis].clamp(start.min(other_end), start.max(other_end));
+                self.top_left[axis].clamp(margin.min(other_end), margin.max(other_end));
+        }
+    }
+}
+
+impl Reset {
+    /// Share of `offset` that is left at `zoom`, on the way to `target_zoom`.
+    fn remaining(&self, zoom: f64, target_zoom: f64) -> f64 {
+        if self.start_zoom == target_zoom {
+            self.transition.remaining()
+        } else {
+            (zoom - target_zoom) / (self.start_zoom - target_zoom)
         }
     }
 }
@@ -267,8 +338,9 @@ mod tests {
     }
 
     #[test]
-    fn pan_stops_at_the_edges() {
+    fn pan_stops_at_the_edges_without_extra_zoom() {
         let mut view = view(SCREEN);
+        view.config.min = 1.0;
         zoom_fully(&mut view, CENTER, 5.0);
 
         view.pan([1e6, 1e6]);
@@ -276,16 +348,6 @@ mod tests {
 
         view.pan([-1e6, -1e6]);
         assert_close(image_position(&view, [3840.0, 2160.0]), [3840.0, 2160.0]);
-    }
-
-    #[test]
-    fn pan_does_not_move_an_image_that_fits() {
-        let mut view = view([1920, 1080]);
-        let before = view.image_rect();
-
-        view.pan([300.0, 200.0]);
-
-        assert_eq!(view.image_rect(), before);
     }
 
     #[test]
@@ -345,18 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn small_image_always_covers_its_starting_area() {
-        let mut view = view([600, 400]);
-        zoom_fully(&mut view, CENTER, 10.0);
-
-        view.pan([1e6, 1e6]);
-        assert_close(image_position(&view, [1620.0, 880.0]), [0.0, 0.0]);
-
-        view.pan([-1e6, -1e6]);
-        assert_close(image_position(&view, [2220.0, 1280.0]), [600.0, 400.0]);
-    }
-
-    #[test]
     fn zoom_stops_at_the_minimum() {
         let mut view = view([7680, 2160]);
 
@@ -367,35 +417,94 @@ mod tests {
     }
 
     #[test]
-    fn shrinking_keeps_the_point_under_the_cursor() {
-        let mut view = view(SCREEN);
-        let cursor = [3000.0, 500.0];
+    fn pan_limits_are_the_same_at_every_zoom() {
+        for scroll_steps in [-20.0, 0.0, 3.0, 12.0] {
+            let mut view = view(SCREEN);
+            zoom_fully(&mut view, CENTER, scroll_steps);
 
-        zoom_fully(&mut view, cursor, -2.0);
-        assert_close(image_position(&view, cursor), cursor);
+            view.pan([1e6, 1e6]);
+            assert_close(image_position(&view, [0.0, 0.0]), [-1920.0, -1080.0]);
+
+            view.pan([-1e6, -1e6]);
+            assert_close(image_position(&view, [3840.0, 2160.0]), [5760.0, 3240.0]);
+        }
     }
 
     #[test]
-    fn shrunk_image_stays_inside_its_starting_area() {
+    fn zooming_in_always_keeps_the_point_under_the_cursor() {
         let mut view = view(SCREEN);
         zoom_fully(&mut view, CENTER, -20.0);
+        let image_corner = [960.0, 540.0];
+        let outside_the_image = [200.0, 2000.0];
 
-        view.pan([-1e6, -1e6]);
-        assert_close(view.top_left, [0.0, 0.0]);
-
-        view.pan([1e6, 1e6]);
-        assert_close(view.top_left, CENTER);
+        for cursor in [image_corner, outside_the_image] {
+            let point = image_position(&view, cursor);
+            for _ in 0..12 {
+                zoom_fully(&mut view, cursor, 1.0);
+                assert_close(image_position(&view, cursor), point);
+            }
+            zoom_fully(&mut view, cursor, -40.0);
+        }
     }
 
     #[test]
-    fn reset_zoom_enlarges_a_shrunk_image() {
+    fn fully_zoomed_out_image_is_centered() {
         let mut view = view(SCREEN);
-        zoom_fully(&mut view, [100.0, 100.0], -20.0);
-        view.pan([500.0, 300.0]);
+        zoom_fully(&mut view, [100.0, 100.0], 10.0);
+
+        zoom_fully(&mut view, [3000.0, 100.0], -40.0);
+
+        assert_close(view.top_left, [960.0, 540.0]);
+    }
+
+    #[test]
+    fn reset_returns_to_the_start_from_anywhere() {
+        for scroll_steps in [-20.0, -1.0, 0.0, 1.0, 12.0] {
+            let mut view = view(SCREEN);
+            zoom_fully(&mut view, [100.0, 100.0], scroll_steps);
+            view.pan([500.0, 300.0]);
+
+            view.reset_zoom();
+            assert!(view.is_moving());
+            view.advance(Duration::from_millis(50));
+            view.advance(Duration::from_secs(10));
+
+            assert_eq!(view.image_rect(), WHOLE_SCREEN);
+            assert!(!view.is_moving());
+        }
+    }
+
+    #[test]
+    fn reset_moves_steadily_to_the_middle() {
+        let mut view = view(SCREEN);
+        view.pan([500.0, 0.0]);
 
         view.reset_zoom();
-        view.advance(Duration::from_secs(10));
+        let mut previous = view.top_left[0];
+        while view.is_moving() {
+            view.advance(Duration::from_millis(10));
+            assert!(view.top_left[0] < previous || !view.is_moving());
+            previous = view.top_left[0];
+        }
+        assert_eq!(view.top_left, [0.0, 0.0]);
+    }
 
+    #[test]
+    fn zooming_without_animation_keeps_the_point_under_the_cursor() {
+        let config = ZoomConfig {
+            smoothing: Duration::ZERO,
+            ..ZoomConfig::default()
+        };
+        let mut view = View::new(SCREEN, config);
+        view.set_screen(SCREEN);
+        let cursor = [1000.0, 500.0];
+
+        view.zoom_at(cursor, 5.0);
+        assert!(!view.is_moving());
+        assert_close(image_position(&view, cursor), cursor);
+
+        view.reset_zoom();
+        assert!(!view.is_moving());
         assert_eq!(view.image_rect(), WHOLE_SCREEN);
     }
 }
