@@ -6,9 +6,10 @@ pub mod egl;
 mod mouse_focus;
 mod scale_events;
 
+use std::thread::JoinHandle;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use image::RgbaImage;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -50,8 +51,9 @@ use mouse_focus::MouseFocus;
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
 
-/// Shows `image` in the overlay and blocks until the user quits, or the compositor closes it.
-pub fn run(image: RgbaImage, config: Config) -> Result<()> {
+/// Prepares the overlay while `image` loads, then shows it and blocks until the user quits, or the
+/// compositor closes it.
+pub fn run(image: JoinHandle<Result<RgbaImage>>, config: Config) -> Result<()> {
     let connection = Connection::connect_to_env().context("could not connect to Wayland")?;
     let (globals, mut events) =
         registry_queue_init(&connection).context("could not list Wayland globals")?;
@@ -74,7 +76,11 @@ pub fn run(image: RgbaImage, config: Config) -> Result<()> {
     let viewport = scale_events::track(&globals, &qh, layer.wl_surface())?;
     layer.commit();
 
-    let renderer = Renderer::new(EglSurface::new(&connection, layer.wl_surface())?, &image)?;
+    let egl_surface = EglSurface::new(&connection, layer.wl_surface())?;
+    let image = image
+        .join()
+        .map_err(|_| anyhow!("loading the image crashed"))??;
+    let renderer = Renderer::new(egl_surface, &image)?;
     let mut overlay = Overlay {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
