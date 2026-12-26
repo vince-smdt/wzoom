@@ -1,3 +1,4 @@
+mod config;
 mod input;
 mod mouse_focus;
 mod overlay;
@@ -8,6 +9,7 @@ mod view;
 use anyhow::Result;
 
 fn main() -> Result<()> {
+    let config = config::load()?;
     let image = input::load_from_stdin()?;
-    overlay::run(&image)
+    overlay::run(&image, config)
 }

@@ -1,0 +1,6 @@
+# Copy to ~/.config/wzoom/config.toml. All settings are optional. Values below are the defaults.
+
+[zoom]
+step = 1.25        # zoom factor per scroll step
+smoothing_ms = 40  # duration of the zoom animation
+max = 64.0         # maximum zoom factor

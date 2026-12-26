@@ -8,5 +8,7 @@ anyhow = "1.0.105"
 glow = "0.18.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "pnm", "jpeg"] }
 khronos-egl = { version = "6.0.0", features = ["static"] }
+serde = { version = "1.0.230", features = ["derive"] }
 smithay-client-toolkit = { version = "0.21.1", features = ["system", "xkbcommon"], default-features = false }
+toml = "1.2.3"
 wayland-egl = "0.32.11"

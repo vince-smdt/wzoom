@@ -35,6 +35,7 @@ use smithay_client_toolkit::{
     },
 };
 
+use crate::config::Config;
 use crate::mouse_focus::MouseFocus;
 use crate::renderer::Renderer;
 use crate::scaling::{self, Scale};
@@ -44,7 +45,7 @@ const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
 
 /// Shows `image` in the overlay and blocks until Esc or q is pressed, or the compositor closes it.
-pub fn run(image: &RgbaImage) -> Result<()> {
+pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
     let connection = Connection::connect_to_env().context("could not connect to Wayland")?;
     let (globals, mut events) =
         registry_queue_init(&connection).context("could not list Wayland globals")?;
@@ -75,7 +76,7 @@ pub fn run(image: &RgbaImage) -> Result<()> {
         viewport,
         logical_size: None,
         scale: Scale::default(),
-        view: View::new([image.width(), image.height()]),
+        view: View::new([image.width(), image.height()], config.zoom),
         renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
         keyboard: None,
         pointer: None,

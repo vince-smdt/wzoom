@@ -2,12 +2,10 @@
 
 use std::time::Duration;
 
-const ZOOM_PER_SCROLL_STEP: f64 = 1.25;
-/// Each time this passes, the remaining zoom distance shrinks to about a third.
-const ZOOM_SMOOTHING: Duration = Duration::from_millis(40);
-const ZOOM_SNAP_RATIO: f64 = 1.001;
+use crate::config::ZoomConfig;
+
+const ZOOM_SNAP_RATIO: f64 = 1.0001;
 const ACTUAL_SIZE: f64 = 1.0;
-const MAX_ZOOM: f64 = 64.0;
 
 /// Where the image is drawn, as fractions of the screen: `[0, 0]` is the top left, `[1, 1]` the
 /// bottom right.
@@ -18,9 +16,10 @@ pub struct ImageRect {
 }
 
 pub struct View {
+    config: ZoomConfig,
     image: [f64; 2],
     screen: [f64; 2],
-    /// Screen pixels per image pixel.
+    /// 1 is actual size, 2 is twice as large.
     zoom: f64,
     target_zoom: f64,
     /// Screen position that stays in place while zooming.
@@ -30,8 +29,9 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(image: [u32; 2]) -> Self {
+    pub fn new(image: [u32; 2], config: ZoomConfig) -> Self {
         Self {
+            config,
             image: image.map(f64::from),
             screen: [0.0; 2],
             zoom: ACTUAL_SIZE,
@@ -56,8 +56,8 @@ impl View {
     /// under `cursor` in place. `advance` performs the movement.
     pub fn zoom_at(&mut self, cursor: [f64; 2], scroll_steps: f64) {
         self.zoom_center = cursor;
-        self.target_zoom = (self.target_zoom * ZOOM_PER_SCROLL_STEP.powf(scroll_steps))
-            .clamp(self.min_zoom(), MAX_ZOOM);
+        self.target_zoom = (self.target_zoom * self.config.step.powf(scroll_steps))
+            .clamp(self.min_zoom(), self.config.max);
     }
 
     pub fn is_moving(&self) -> bool {
@@ -66,7 +66,12 @@ impl View {
 
     /// Moves the zoom towards its target by the amount due after `elapsed`.
     pub fn advance(&mut self, elapsed: Duration) {
-        let remaining = (-elapsed.div_duration_f64(ZOOM_SMOOTHING)).exp();
+        let smoothing = self.config.smoothing();
+        let remaining = if smoothing.is_zero() {
+            0.0
+        } else {
+            (-elapsed.div_duration_f64(smoothing)).exp()
+        };
         let mut distance_to_target = (self.zoom / self.target_zoom).powf(remaining);
         if (ZOOM_SNAP_RATIO.recip()..ZOOM_SNAP_RATIO).contains(&distance_to_target) {
             distance_to_target = 1.0;
@@ -123,7 +128,11 @@ mod tests {
     };
 
     fn view(image: [u32; 2]) -> View {
-        let mut view = View::new(image);
+        view_with(image, ZoomConfig::default())
+    }
+
+    fn view_with(image: [u32; 2], config: ZoomConfig) -> View {
+        let mut view = View::new(image, config);
         view.set_screen(SCREEN);
         view
     }
@@ -178,7 +187,7 @@ mod tests {
             zoom_fully(&mut view, cursor, 1.0);
             assert_close(image_position(&view, cursor), cursor);
         }
-        assert!((view.zoom - ZOOM_PER_SCROLL_STEP.powi(5)).abs() < 1e-9);
+        assert!((view.zoom - view.config.step.powi(5)).abs() < 1e-9);
     }
 
     #[test]
@@ -197,7 +206,7 @@ mod tests {
 
         zoom_fully(&mut view, CENTER, 1000.0);
 
-        assert_eq!(view.zoom, MAX_ZOOM);
+        assert_eq!(view.zoom, view.config.max);
         assert_close(image_position(&view, CENTER), CENTER);
     }
 
@@ -240,5 +249,21 @@ mod tests {
         fast.advance(Duration::from_millis(10));
 
         assert!((slow.zoom - fast.zoom).abs() < 1e-9);
+    }
+
+    #[test]
+    fn zero_smoothing_zooms_at_once() {
+        let config = ZoomConfig {
+            step: 2.0,
+            smoothing_ms: 0,
+            ..Default::default()
+        };
+        let mut view = view_with(SCREEN, config);
+
+        view.zoom_at(CENTER, 2.0);
+        view.advance(Duration::ZERO);
+
+        assert_eq!(view.zoom, 4.0);
+        assert!(!view.is_moving());
     }
 }
