@@ -1,11 +1,12 @@
-//! Reads an encoded image (PNG, PPM or JPEG) from a file or stdin and decodes it to RGBA.
+//! Reads an encoded image (PNG, PPM, JPEG or WebP) from a file or stdin and decodes it to RGBA.
 
 use std::fs;
-use std::io::{self, IsTerminal, Read};
+use std::io::{self, Cursor, IsTerminal, Read};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use image::RgbaImage;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult, Limits, RgbaImage};
 
 /// Decodes the image in `file`, or from stdin without a file.
 pub fn load(file: Option<&Path>) -> Result<RgbaImage> {
@@ -32,24 +33,38 @@ fn read_stdin() -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Detects the format from the leading bytes and converts to 8-bit RGBA.
+/// Detects the format from the leading bytes, rotates photos upright and converts to 8-bit RGBA.
 fn decode(bytes: &[u8]) -> Result<RgbaImage> {
     if bytes.is_empty() {
         bail!("the image is empty");
     }
-    let image = image::load_from_memory(bytes).context("could not decode the image")?;
+    let image = decode_upright(bytes).context("could not decode the image")?;
     Ok(image.into_rgba8())
+}
+
+/// Applies the rotation stored in the image. Unreadable rotations are ignored.
+fn decode_upright(bytes: &[u8]) -> ImageResult<DynamicImage> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()?
+        .into_decoder()?;
+    Limits::default().reserve(decoder.total_bytes())?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 #[cfg(test)]
 mod tests {
-    use image::{ImageFormat, Rgb, RgbImage};
+    use image::codecs::jpeg::JpegEncoder;
+    use image::{ImageEncoder, ImageFormat, Rgb, RgbImage};
 
     use super::*;
 
     /// Encodes an 8x8 orange image in the given format.
     fn encode_orange(format: ImageFormat) -> Vec<u8> {
-        let mut bytes = io::Cursor::new(Vec::new());
+        let mut bytes = Cursor::new(Vec::new());
         RgbImage::from_pixel(8, 8, Rgb([255, 128, 0]))
             .write_to(&mut bytes, format)
             .unwrap();
@@ -77,6 +92,42 @@ mod tests {
                 "unexpected color: {pixel:?}"
             );
         }
+    }
+
+    #[test]
+    fn decodes_webp() {
+        let image = decode(&encode_orange(ImageFormat::WebP)).unwrap();
+
+        assert_eq!(image.dimensions(), (8, 8));
+        assert_eq!(image.get_pixel(4, 4).0, [255, 128, 0, 255]);
+    }
+
+    /// Encodes a 32x16 JPEG, white on the left and black on the right, with the given metadata.
+    fn encode_photo(exif: Vec<u8>) -> Vec<u8> {
+        let photo = RgbImage::from_fn(32, 16, |x, _| Rgb([if x < 16 { 255 } else { 0 }; 3]));
+        let mut bytes = Vec::new();
+        let mut encoder = JpegEncoder::new(&mut bytes);
+        encoder.set_exif_metadata(exif).unwrap();
+        encoder.encode_image(&photo).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn rotates_photos_upright() {
+        // One tag, the orientation (0x0112), with the value 6: turn right by 90 degrees.
+        let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let image = decode(&encode_photo(exif.to_vec())).unwrap();
+
+        assert_eq!(image.dimensions(), (16, 32));
+        assert!(image.get_pixel(8, 4).0[0] > 250);
+        assert!(image.get_pixel(8, 28).0[0] < 5);
+    }
+
+    #[test]
+    fn ignores_damaged_metadata() {
+        let image = decode(&encode_photo(b"damaged".to_vec())).unwrap();
+
+        assert_eq!(image.dimensions(), (32, 16));
     }
 
     #[test]

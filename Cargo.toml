@@ -8,7 +8,7 @@ ab_glyph = "0.2.33"
 anyhow = "1.0.105"
 fontconfig = "0.11"
 glow = "0.18.0"
-image = { version = "0.25.10", default-features = false, features = ["png", "pnm", "jpeg"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "pnm", "jpeg", "webp"] }
 khronos-egl = { version = "6.0.0", features = ["static"] }
 serde = { version = "1.0.230", features = ["derive"] }
 smithay-client-toolkit = { version = "0.21.1", features = ["system", "xkbcommon"], default-features = false }
