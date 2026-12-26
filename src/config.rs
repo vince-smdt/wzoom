@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::flashlight::RADIUS_LIMITS;
 use crate::keys::KeyBindings;
+use crate::text;
 
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -121,6 +122,10 @@ pub struct PickerConfig {
     pub copy_command: Vec<String>,
     /// Whether to quit after copying a color.
     pub close_after_copy: bool,
+    /// Font family, as Fontconfig knows it.
+    pub font: String,
+    /// In pixels.
+    pub font_size: f32,
 }
 
 impl Default for PickerConfig {
@@ -128,6 +133,8 @@ impl Default for PickerConfig {
         Self {
             copy_command: vec!["wl-copy".to_string()],
             close_after_copy: false,
+            font: "monospace".to_string(),
+            font_size: 16.0,
         }
     }
 }
@@ -137,6 +144,14 @@ impl PickerConfig {
         ensure!(
             !self.copy_command.is_empty(),
             "picker.copy_command must name a program"
+        );
+        ensure!(!self.font.trim().is_empty(), "picker.font must name a font");
+        ensure!(
+            text::SIZE_LIMITS.contains(&self.font_size),
+            "picker.font_size must be between {} and {}, but is {}",
+            text::SIZE_LIMITS.start(),
+            text::SIZE_LIMITS.end(),
+            self.font_size
         );
         Ok(())
     }
@@ -214,6 +229,9 @@ mod tests {
             "[flashlight]\ndarkness = 1",
             "[picker]\ncopy_command = [\"tee\", \"/tmp/color\"]",
             "[picker]\nclose_after_copy = true",
+            "[picker]\nfont = \"Iosevka\"",
+            "[picker]\nfont_size = 6",
+            "[picker]\nfont_size = 200",
             "[keys]\nquit = [\"x\"]",
             "[keys]\nflashlight = []",
         ] {
@@ -261,6 +279,22 @@ mod tests {
                 "expected a sequence",
             ),
             ("picker", "close_after_copy = 1", "expected a boolean"),
+            ("picker", "font = \" \"", "picker.font must name a font"),
+            (
+                "picker",
+                "font_size = 5",
+                "picker.font_size must be between 6 and 200",
+            ),
+            (
+                "picker",
+                "font_size = 201",
+                "picker.font_size must be between 6 and 200",
+            ),
+            (
+                "picker",
+                "font_size = nan",
+                "picker.font_size must be between 6 and 200",
+            ),
         ] {
             assert_rejected(&format!("[{section}]\n{setting}"), expected);
         }
