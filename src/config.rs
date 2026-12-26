@@ -14,6 +14,8 @@ use crate::flashlight::RADIUS_LIMITS;
 use crate::keys::KeyBindings;
 use crate::text;
 
+const MIN_ZOOM_LIMITS: RangeInclusive<f64> = 0.01..=1.0;
+
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -32,6 +34,8 @@ pub struct ZoomConfig {
     /// Duration of the zoom animation. 0 turns it off.
     #[serde(rename = "smoothing_ms", deserialize_with = "milliseconds")]
     pub smoothing: Duration,
+    /// Minimum zoom, relative to the starting size.
+    pub min: f64,
     /// Maximum zoom factor.
     pub max: f64,
 }
@@ -41,6 +45,7 @@ impl Default for ZoomConfig {
         Self {
             step: 1.25,
             smoothing: Duration::from_millis(150),
+            min: 0.5,
             max: 64.0,
         }
     }
@@ -48,8 +53,9 @@ impl Default for ZoomConfig {
 
 impl ZoomConfig {
     fn validate(&self) -> Result<()> {
-        let Self { step, max, .. } = self;
+        let Self { step, min, max, .. } = self;
         ensure_step("zoom.step", *step)?;
+        ensure_between("zoom.min", *min, &MIN_ZOOM_LIMITS)?;
         ensure!(
             max.is_finite() && *max >= 1.0,
             "zoom.max must be at least 1, but is {max}"
@@ -69,7 +75,7 @@ pub struct PanConfig {
 impl Default for PanConfig {
     fn default() -> Self {
         Self {
-            glide: Duration::from_millis(400),
+            glide: Duration::from_millis(300),
         }
     }
 }
@@ -244,6 +250,8 @@ mod tests {
     fn accepts_values_at_the_limits() {
         for text in [
             "[zoom]\nstep = 1.01",
+            "[zoom]\nmin = 0.01",
+            "[zoom]\nmin = 1",
             "[zoom]\nmax = 1",
             "[zoom]\nsmoothing_ms = 0",
             "[pan]\nglide_ms = 0",
@@ -269,6 +277,7 @@ mod tests {
     #[test]
     fn rejects_invalid_values() {
         let zoom_step = "zoom.step must be greater than 1";
+        let zoom_min = "zoom.min must be between 0.01 and 1";
         let zoom_max = "zoom.max must be at least 1";
         let radius = "flashlight.radius must be between 10 and 3000";
         let flashlight_step = "flashlight.step must be greater than 1";
@@ -280,6 +289,9 @@ mod tests {
             ("zoom", "step = nan", zoom_step),
             ("zoom", "step = inf", zoom_step),
             ("zoom", "step = \"fast\"", "expected f64"),
+            ("zoom", "min = 0", zoom_min),
+            ("zoom", "min = 1.01", zoom_min),
+            ("zoom", "min = nan", zoom_min),
             ("zoom", "max = 0.99", zoom_max),
             ("zoom", "max = nan", zoom_max),
             ("zoom", "max = inf", zoom_max),

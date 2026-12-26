@@ -43,7 +43,7 @@ impl View {
         let screen = screen.map(f64::from);
         if screen != self.screen {
             self.screen = screen;
-            self.zoom.jump_to(self.min_zoom());
+            self.zoom.jump_to(self.start_zoom());
             self.keep_on_screen();
         }
     }
@@ -54,14 +54,14 @@ impl View {
         self.zoom_center = cursor;
         self.zoom.scale_target(
             self.config.step.powf(scroll_steps),
-            self.min_zoom(),
+            self.start_zoom() * self.config.min,
             self.config.max,
         );
     }
 
-    /// Starts zooming out to the whole image. `advance` performs the movement.
+    /// Starts zooming to the starting size, which shows the whole image. `advance` performs the movement.
     pub fn reset_zoom(&mut self) {
-        self.zoom.move_to(self.min_zoom());
+        self.zoom.move_to(self.start_zoom());
     }
 
     /// Moves the image by `distance`, stopping at its edges.
@@ -121,18 +121,21 @@ impl View {
     }
 
     /// The zoom that shows the whole image without enlarging it.
-    fn min_zoom(&self) -> f64 {
+    fn start_zoom(&self) -> f64 {
         let [horizontal, vertical] = [0, 1].map(|axis| self.screen[axis] / self.image[axis]);
         horizontal.min(vertical).min(ACTUAL_SIZE)
     }
 
-    /// Keeps the image covering the area it covers when fully zoomed out, in the middle of the screen.
+    /// Keeps the image covering its starting area in the middle of the screen, or inside that area
+    /// when it is smaller.
     fn keep_on_screen(&mut self) {
         for axis in [0, 1] {
-            let smallest = self.image[axis] * self.min_zoom();
-            let growth = (self.image[axis] * self.zoom.value() - smallest).max(0.0);
-            let centered = ((self.screen[axis] - smallest) / 2.0).round();
-            self.top_left[axis] = self.top_left[axis].clamp(centered - growth, centered);
+            let start_length = self.image[axis] * self.start_zoom();
+            let start = ((self.screen[axis] - start_length) / 2.0).round();
+            let growth = self.image[axis] * self.zoom.value() - start_length;
+            let other_end = start - growth;
+            self.top_left[axis] =
+                self.top_left[axis].clamp(start.min(other_end), start.max(other_end));
         }
     }
 }
@@ -210,6 +213,7 @@ mod tests {
     #[test]
     fn zooming_out_elsewhere_returns_to_the_whole_image() {
         let mut view = view(SCREEN);
+        view.config.min = 1.0;
 
         zoom_fully(&mut view, [100.0, 100.0], 6.0);
         zoom_fully(&mut view, [3000.0, 2000.0], -20.0);
@@ -334,6 +338,7 @@ mod tests {
                 assert_close(image_position(&view, cursor), point);
             }
 
+            view.config.min = 1.0;
             zoom_fully(&mut view, [100.0, 2000.0], -20.0);
             assert_eq!(view.image_rect(), start);
         }
@@ -349,5 +354,48 @@ mod tests {
 
         view.pan([-1e6, -1e6]);
         assert_close(image_position(&view, [2220.0, 1280.0]), [600.0, 400.0]);
+    }
+
+    #[test]
+    fn zoom_stops_at_the_minimum() {
+        let mut view = view([7680, 2160]);
+
+        zoom_fully(&mut view, CENTER, -20.0);
+
+        assert_eq!(view.zoom.value(), 0.25);
+        assert_close(image_position(&view, CENTER), [3840.0, 1080.0]);
+    }
+
+    #[test]
+    fn shrinking_keeps_the_point_under_the_cursor() {
+        let mut view = view(SCREEN);
+        let cursor = [3000.0, 500.0];
+
+        zoom_fully(&mut view, cursor, -2.0);
+        assert_close(image_position(&view, cursor), cursor);
+    }
+
+    #[test]
+    fn shrunk_image_stays_inside_its_starting_area() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, CENTER, -20.0);
+
+        view.pan([-1e6, -1e6]);
+        assert_close(view.top_left, [0.0, 0.0]);
+
+        view.pan([1e6, 1e6]);
+        assert_close(view.top_left, CENTER);
+    }
+
+    #[test]
+    fn reset_zoom_enlarges_a_shrunk_image() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, [100.0, 100.0], -20.0);
+        view.pan([500.0, 300.0]);
+
+        view.reset_zoom();
+        view.advance(Duration::from_secs(10));
+
+        assert_eq!(view.image_rect(), WHOLE_SCREEN);
     }
 }
