@@ -15,15 +15,15 @@ use smithay_client_toolkit::{
     },
 };
 
-use super::{NoEvents, Overlay};
+use super::{App, NoEvents};
 use crate::scaling::Scale;
 
-/// Reports scale changes of `surface` to `Overlay::scale_changed`.
+/// Reports scale changes of `surface` to `App::scale_changed`.
 ///
 /// Returns the viewport that sets the logical size of `surface`.
 pub fn track(
     globals: &GlobalList,
-    qh: &QueueHandle<Overlay>,
+    qh: &QueueHandle<App>,
     surface: &WlSurface,
 ) -> Result<WpViewport> {
     let scale_manager: WpFractionalScaleManagerV1 = globals
@@ -39,17 +39,17 @@ pub fn track(
 
 struct ScaleEvents;
 
-impl Dispatch2<WpFractionalScaleV1, Overlay> for ScaleEvents {
+impl Dispatch2<WpFractionalScaleV1, App> for ScaleEvents {
     fn event(
         &self,
-        overlay: &mut Overlay,
+        app: &mut App,
         _: &WpFractionalScaleV1,
         event: Event,
         _: &Connection,
-        qh: &QueueHandle<Overlay>,
+        qh: &QueueHandle<App>,
     ) {
         if let Event::PreferredScale { scale } = event {
-            overlay.scale_changed(Scale::from_units(scale), qh);
+            app.scale_changed(Scale::from_units(scale), qh);
         }
     }
 }

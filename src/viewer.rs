@@ -24,7 +24,7 @@ pub struct Viewer {
     scale: Scale,
     flashlight: Flashlight,
     picker: Picker,
-    /// Set once the mouse is over the overlay.
+    /// Set once the mouse is over the surface.
     mouse_position: Option<[f64; 2]>,
     /// Set while the left button is held.
     press: Option<Press>,
@@ -55,6 +55,10 @@ impl Viewer {
             press: None,
             ctrl_held: false,
         }
+    }
+
+    pub fn image_size(&self) -> [u32; 2] {
+        self.image.dimensions().into()
     }
 
     pub fn set_screen(&mut self, screen: [u32; 2], scale: Scale) {

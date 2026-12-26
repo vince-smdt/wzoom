@@ -1,10 +1,11 @@
-//! Opens a fullscreen Wayland layer-shell surface above all windows, and draws the image on it
-//! until the user quits.
+//! Opens an overlay or a window with Wayland, and draws the image on it until the user quits.
 
 mod controls;
 pub mod egl;
 mod mouse_focus;
+mod overlay;
 mod scale_events;
+mod window;
 
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -30,17 +31,11 @@ use smithay_client_toolkit::{
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{SeatState, pointer::cursor_shape::CursorShapeManager},
-    shell::{
-        WaylandSurface,
-        wlr_layer::{
-            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
-            LayerSurfaceConfigure,
-        },
-    },
+    shell::{WaylandSurface, wlr_layer::LayerSurface, xdg::window::Window},
 };
 
 use crate::clipboard;
-use crate::config::{Config, PickerConfig};
+use crate::config::{Config, PickerConfig, WindowMode};
 use crate::keys::{Action, KeyBindings};
 use crate::renderer::Renderer;
 use crate::scaling::Scale;
@@ -48,10 +43,7 @@ use crate::viewer::Viewer;
 use egl::EglSurface;
 use mouse_focus::MouseFocus;
 
-const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
-const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
-
-/// Prepares the overlay while `image` loads, then shows it and blocks until the user quits, or the
+/// Prepares the overlay or window while `image` loads, then shows it and blocks until the user quits, or the
 /// compositor closes it.
 pub fn run(image: JoinHandle<Result<RgbaImage>>, config: Config) -> Result<()> {
     let connection = Connection::connect_to_env().context("could not connect to Wayland")?;
@@ -61,31 +53,36 @@ pub fn run(image: JoinHandle<Result<RgbaImage>>, config: Config) -> Result<()> {
 
     let compositor =
         CompositorState::bind(&globals, &qh).context("wl_compositor is not available")?;
-    let layer_shell =
-        LayerShell::bind(&globals, &qh).context("wlr-layer-shell is not available")?;
-
     let cursor_shapes =
         CursorShapeManager::bind(&globals, &qh).context("wp_cursor_shape is not available")?;
 
-    let surface = compositor.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("wzoom"), None);
-    layer.set_anchor(Anchor::all());
-    layer.set_size(FULL_OUTPUT_SIZE.0, FULL_OUTPUT_SIZE.1);
-    layer.set_exclusive_zone(IGNORE_SPACE_RESERVED_BY_BARS);
-    layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-    let viewport = scale_events::track(&globals, &qh, layer.wl_surface())?;
-    layer.commit();
+    let output_state = OutputState::new(&globals, &qh);
 
-    let egl_surface = EglSurface::new(&connection, layer.wl_surface())?;
+    let surface = compositor.create_surface(&qh);
+    let (shell_surface, mouse_focus) = match config.window.mode {
+        WindowMode::Overlay => (
+            ShellSurface::Overlay(overlay::open(&globals, &qh, surface)?),
+            Some(MouseFocus::bind(&globals, &qh)?),
+        ),
+        WindowMode::Window => (
+            ShellSurface::Window(window::open(&globals, &qh, surface)?),
+            None,
+        ),
+    };
+    let surface = shell_surface.wl_surface();
+    let viewport = scale_events::track(&globals, &qh, surface)?;
+    surface.commit();
+
+    let egl_surface = EglSurface::new(&connection, surface)?;
     let image = image
         .join()
         .map_err(|_| anyhow!("loading the image crashed"))??;
     let renderer = Renderer::new(egl_surface, &image)?;
-    let mut overlay = Overlay {
+    let mut app = App {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
-        output_state: OutputState::new(&globals, &qh),
-        surface: layer.wl_surface().clone(),
+        output_state,
+        surface: surface.clone(),
         viewport,
         logical_size: None,
         scale: Scale::default(),
@@ -103,22 +100,37 @@ pub fn run(image: JoinHandle<Result<RgbaImage>>, config: Config) -> Result<()> {
         pointer: None,
         enter_serial: 0,
         cursor_shapes,
-        mouse_focus: MouseFocus::bind(&globals, &qh)?,
+        mouse_focus,
         result: Ok(()),
         frame_requested: false,
         redraw_needed: false,
         previous_frame: None,
         exit: false,
     };
-    while !overlay.exit {
+    while !app.exit {
         events
-            .blocking_dispatch(&mut overlay)
+            .blocking_dispatch(&mut app)
             .context("lost the Wayland connection")?;
     }
-    overlay.result
+    app.result
 }
 
-pub struct Overlay {
+/// The surface in its role on the screen. Dropping it closes the overlay or window.
+enum ShellSurface {
+    Overlay(LayerSurface),
+    Window(Window),
+}
+
+impl ShellSurface {
+    fn wl_surface(&self) -> &WlSurface {
+        match self {
+            Self::Overlay(overlay) => overlay.wl_surface(),
+            Self::Window(window) => window.wl_surface(),
+        }
+    }
+}
+
+pub struct App {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
@@ -133,10 +145,11 @@ pub struct Overlay {
     key_bindings: KeyBindings,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
-    /// Identifies the mouse entering the overlay, needed to change the cursor.
+    /// Identifies the mouse entering the surface, needed to change the cursor.
     enter_serial: u32,
     cursor_shapes: CursorShapeManager,
-    mouse_focus: MouseFocus,
+    /// Set for the overlay only.
+    mouse_focus: Option<MouseFocus>,
     result: Result<()>,
     /// Set until the compositor is ready for the next frame.
     frame_requested: bool,
@@ -146,7 +159,7 @@ pub struct Overlay {
     exit: bool,
 }
 
-impl Overlay {
+impl App {
     /// Stores the new scale and redraws.
     pub fn scale_changed(&mut self, scale: Scale, qh: &QueueHandle<Self>) {
         self.scale = scale;
@@ -163,6 +176,12 @@ impl Overlay {
         } else {
             self.redraw(qh);
         }
+    }
+
+    /// Stores the new size in logical pixels and redraws.
+    fn size_changed(&mut self, size: (u32, u32), qh: &QueueHandle<Self>) {
+        self.logical_size = Some(size);
+        self.request_redraw(qh);
     }
 
     /// Draws at the current size and scale. Does nothing before the first `configure`.
@@ -234,26 +253,7 @@ impl Overlay {
     }
 }
 
-impl LayerShellHandler for Overlay {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        self.exit = true;
-    }
-
-    /// Called with the surface size in logical pixels, first on opening and then on each change.
-    fn configure(
-        &mut self,
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-        _: &LayerSurface,
-        configure: LayerSurfaceConfigure,
-        _: u32,
-    ) {
-        self.logical_size = Some(configure.new_size);
-        self.request_redraw(qh);
-    }
-}
-
-impl CompositorHandler for Overlay {
+impl CompositorHandler for App {
     fn scale_factor_changed(
         &mut self,
         _: &Connection,
@@ -290,7 +290,9 @@ impl CompositorHandler for Overlay {
         _: &WlSurface,
         _: &WlOutput,
     ) {
-        self.mouse_focus.refresh(qh);
+        if let Some(mouse_focus) = &self.mouse_focus {
+            mouse_focus.refresh(qh);
+        }
     }
 
     fn surface_leave(
@@ -303,7 +305,7 @@ impl CompositorHandler for Overlay {
     }
 }
 
-impl OutputHandler for Overlay {
+impl OutputHandler for App {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.output_state
     }
@@ -315,7 +317,7 @@ impl OutputHandler for Overlay {
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
 }
 
-impl ProvidesRegistryState for Overlay {
+impl ProvidesRegistryState for App {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry_state
     }
@@ -326,10 +328,9 @@ impl ProvidesRegistryState for Overlay {
 /// For Wayland objects that never send events.
 pub struct NoEvents;
 
-impl<I: Proxy> Dispatch2<I, Overlay> for NoEvents {
-    fn event(&self, _: &mut Overlay, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<Overlay>) {
-    }
+impl<I: Proxy> Dispatch2<I, App> for NoEvents {
+    fn event(&self, _: &mut App, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<App>) {}
 }
 
-delegate_registry!(Overlay);
-delegate_dispatch2!(Overlay);
+delegate_registry!(App);
+delegate_dispatch2!(App);

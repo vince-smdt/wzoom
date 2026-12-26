@@ -22,7 +22,9 @@ use anyhow::Result;
 
 const HELP: &str = concat!(
     "\
-Shows an image in a fullscreen overlay and lets you zoom into it.
+A configurable screen zoomer for Wayland.
+
+Supports smooth panning/zooming, includes a color picker and flashlight effect.
 
 Usage: wzoom [IMAGE] [SECTION.SETTING=VALUE]...
 

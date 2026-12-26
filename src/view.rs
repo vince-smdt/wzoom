@@ -1,5 +1,6 @@
 //! Tracks which part of the image is visible. Positions and sizes are `[x, y]` in physical pixels.
 
+use std::mem;
 use std::time::Duration;
 
 use crate::config::ZoomConfig;
@@ -27,6 +28,8 @@ pub struct View {
     top_left: [f64; 2],
     /// The zoom that `top_left` was calculated for.
     placed_zoom: f64,
+    /// Whether the image is at its starting place, or returning to it.
+    at_start: bool,
     /// Set while the image returns to its starting place.
     reset: Option<Reset>,
 }
@@ -48,26 +51,40 @@ impl View {
             zoom_center: [0.0; 2],
             top_left: [0.0; 2],
             placed_zoom: ACTUAL_SIZE,
+            at_start: true,
             reset: None,
             config,
         }
     }
 
-    /// Sets the screen size. When it changes, resets the zoom to show the whole image.
+    /// Sets the screen size. When it changes, shows the whole image if it is at its starting place.
+    /// Otherwise keeps the zoom and the image point in the middle of the screen.
     pub fn set_screen(&mut self, screen: [u32; 2]) {
         let screen = screen.map(f64::from);
-        if screen != self.screen {
-            self.screen = screen;
+        if screen == self.screen {
+            return;
+        }
+        let previous = mem::replace(&mut self.screen, screen);
+        if self.at_start {
             self.reset = None;
             self.zoom.jump_to(self.start_zoom());
             self.placed_zoom = self.zoom.value();
             self.top_left = self.centered();
+        } else {
+            for axis in [0, 1] {
+                self.top_left[axis] += (screen[axis] - previous[axis]) / 2.0;
+            }
+            self.zoom_center = screen.map(|length| length / 2.0);
+            self.zoom
+                .scale_target(1.0, self.min_zoom(), self.config.max);
+            self.place();
         }
     }
 
     /// Starts zooming in for positive `scroll_steps` and out for negative, keeping the image point
     /// under `cursor` in place. `advance` performs the movement.
     pub fn zoom_at(&mut self, cursor: [f64; 2], scroll_steps: f64) {
+        self.at_start = false;
         self.reset = None;
         self.zoom_center = cursor;
         self.zoom.scale_target(
@@ -89,6 +106,7 @@ impl View {
             start_zoom: self.zoom.value(),
             offset: [0, 1].map(|axis| self.top_left[axis] - centered[axis]),
         });
+        self.at_start = true;
         self.zoom.move_to(self.start_zoom());
         self.place();
     }
@@ -98,6 +116,7 @@ impl View {
         if self.reset.is_some() {
             return;
         }
+        self.at_start = false;
         for axis in [0, 1] {
             self.top_left[axis] += distance[axis];
             self.zoom_center[axis] += distance[axis];
@@ -324,6 +343,53 @@ mod tests {
         view.set_screen(SCREEN);
 
         assert_eq!(view.image_rect(), before);
+    }
+
+    #[test]
+    fn resizing_shows_the_whole_image_at_the_starting_place() {
+        let mut view = view(SCREEN);
+
+        view.set_screen([1920, 1080]);
+
+        assert_eq!(view.image_rect().size, [1920.0, 1080.0]);
+        assert_eq!(view.image_rect().top_left, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn resizing_during_a_reset_shows_the_whole_image() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, [100.0, 100.0], 10.0);
+
+        view.reset_zoom();
+        view.set_screen([1920, 1080]);
+
+        assert!(!view.is_moving());
+        assert_eq!(view.image_rect().size, [1920.0, 1080.0]);
+    }
+
+    #[test]
+    fn resizing_keeps_the_zoom_and_the_middle() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, [1000.0, 500.0], 5.0);
+        let zoom = view.zoom();
+        let middle = image_position(&view, CENTER);
+
+        view.set_screen([1000, 1600]);
+
+        assert_eq!(view.zoom(), zoom);
+        assert_close(image_position(&view, [500.0, 800.0]), middle);
+    }
+
+    #[test]
+    fn enlarging_the_screen_keeps_the_minimum_zoom() {
+        let mut view = view(SCREEN);
+        view.set_screen([384, 216]);
+        zoom_fully(&mut view, [0.0, 0.0], -20.0);
+
+        view.set_screen(SCREEN);
+        view.advance(Duration::from_secs(10));
+
+        assert_eq!(view.zoom(), view.min_zoom());
     }
 
     #[test]

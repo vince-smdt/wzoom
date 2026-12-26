@@ -18,12 +18,12 @@ use smithay_client_toolkit::{
     },
 };
 
-use super::Overlay;
+use super::App;
 
 const WHEEL_UNITS_PER_SCROLL_STEP: f64 = 120.0;
 const TOUCHPAD_PIXELS_PER_SCROLL_STEP: f64 = 15.0;
 
-impl KeyboardHandler for Overlay {
+impl KeyboardHandler for App {
     fn press_key(
         &mut self,
         _: &Connection,
@@ -93,7 +93,7 @@ impl KeyboardHandler for Overlay {
     }
 }
 
-impl PointerHandler for Overlay {
+impl PointerHandler for App {
     fn pointer_frame(
         &mut self,
         _: &Connection,
@@ -142,7 +142,7 @@ impl PointerHandler for Overlay {
     }
 }
 
-impl Overlay {
+impl App {
     /// Shows the normal cursor, or hides it while the picker draws its crosshair.
     pub(super) fn update_cursor(&self, qh: &QueueHandle<Self>) {
         let Some(pointer) = &self.pointer else {
@@ -167,7 +167,7 @@ fn scroll_steps_up(scroll: &AxisScroll) -> f64 {
     -steps_down
 }
 
-impl SeatHandler for Overlay {
+impl SeatHandler for App {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seat_state
     }

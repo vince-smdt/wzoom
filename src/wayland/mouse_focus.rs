@@ -6,14 +6,14 @@ use smithay_client_toolkit::reexports::{
     protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
 };
 
-use super::{NoEvents, Overlay};
+use super::{App, NoEvents};
 
 pub struct MouseFocus {
     virtual_pointers: ZwlrVirtualPointerManagerV1,
 }
 
 impl MouseFocus {
-    pub fn bind(globals: &GlobalList, qh: &QueueHandle<Overlay>) -> Result<Self> {
+    pub fn bind(globals: &GlobalList, qh: &QueueHandle<App>) -> Result<Self> {
         let virtual_pointers = globals
             .bind(qh, 1..=1, NoEvents)
             .context("wlr-virtual-pointer is not available")?;
@@ -22,7 +22,7 @@ impl MouseFocus {
 
     /// Sends a mouse movement of zero distance. The compositor responds with a pointer `Enter`
     /// event for the surface under the cursor.
-    pub fn refresh(&self, qh: &QueueHandle<Overlay>) {
+    pub fn refresh(&self, qh: &QueueHandle<App>) {
         let pointer = self
             .virtual_pointers
             .create_virtual_pointer(None, qh, NoEvents);

@@ -26,6 +26,9 @@ grim -t ppm - | wzoom
 
 # Any other image
 wzoom image.png
+
+# In a window instead of a fullscreen overlay
+wzoom image.png window.mode=window
 ```
 
 Example keybinding for Sway:

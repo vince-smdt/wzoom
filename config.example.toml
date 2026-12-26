@@ -1,5 +1,8 @@
 # Copy to ~/.config/wzoom/config.toml. All settings are optional. Values below are the defaults.
 
+[window]
+mode = "overlay"   # "overlay" covers the whole screen, "window" opens a normal window
+
 [zoom]
 step = 1.25        # zoom factor per scroll step
 smoothing_ms = 150 # duration of the zoom animation

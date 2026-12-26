@@ -20,11 +20,28 @@ const MIN_ZOOM_LIMITS: RangeInclusive<f64> = 0.01..=1.0;
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub window: WindowConfig,
     pub zoom: ZoomConfig,
     pub pan: PanConfig,
     pub flashlight: FlashlightConfig,
     pub picker: PickerConfig,
     pub keys: KeyBindings,
+}
+
+#[derive(Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowConfig {
+    pub mode: WindowMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowMode {
+    /// Covers the whole screen, above all windows.
+    #[default]
+    Overlay,
+    /// A normal window.
+    Window,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -293,6 +310,8 @@ mod tests {
     #[test]
     fn accepts_values_at_the_limits() {
         for text in [
+            "[window]\nmode = \"overlay\"",
+            "[window]\nmode = \"window\"",
             "[zoom]\nstep = 1.01",
             "[zoom]\nmin = 0.01",
             "[zoom]\nmin = 1",
@@ -328,6 +347,7 @@ mod tests {
         let darkness = "flashlight.darkness must be between 0 and 1";
 
         for (section, setting, expected) in [
+            ("window", "mode = \"tab\"", "unknown variant `tab`"),
             ("zoom", "step = 1", zoom_step),
             ("zoom", "step = -2", zoom_step),
             ("zoom", "step = nan", zoom_step),
@@ -420,6 +440,7 @@ mod tests {
         let config = with_options(
             file,
             &[
+                "window.mode=window",
                 "zoom.max=20",
                 "pan.glide_ms=0",
                 "picker.close_after_copy=true",
@@ -429,7 +450,7 @@ mod tests {
         )
         .unwrap();
 
-        let expected = "[zoom]\nstep = 2\nmax = 20\n[pan]\nglide_ms = 0\n[picker]\n\
+        let expected = "[window]\nmode = \"window\"\n[zoom]\nstep = 2\nmax = 20\n[pan]\nglide_ms = 0\n[picker]\n\
             close_after_copy = true\nfont = \"Fira Code\"\n[keys]\nquit = [\"x\", \"F1\"]";
         assert_eq!(config, parse(expected).unwrap());
     }
