@@ -1,12 +1,25 @@
-//! Reads an encoded image (PNG, PPM or JPEG) from stdin and decodes it to RGBA.
+//! Reads an encoded image (PNG, PPM or JPEG) from a file or stdin and decodes it to RGBA.
 
+use std::fs;
 use std::io::{self, IsTerminal, Read};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
 
-/// Reads stdin to the end and decodes the bytes. Fails if no input is piped or redirected.
-pub fn load_from_stdin() -> Result<RgbaImage> {
+/// Decodes the image in `file`, or from stdin without a file.
+pub fn load(file: Option<&Path>) -> Result<RgbaImage> {
+    let bytes = match file {
+        Some(path) => {
+            fs::read(path).with_context(|| format!("could not read {}", path.display()))?
+        }
+        None => read_stdin()?,
+    };
+    decode(&bytes)
+}
+
+/// Reads stdin to the end. Fails if no input is piped or redirected.
+fn read_stdin() -> Result<Vec<u8>> {
     let mut stdin = io::stdin().lock();
     if stdin.is_terminal() {
         bail!("no image given");
@@ -16,7 +29,7 @@ pub fn load_from_stdin() -> Result<RgbaImage> {
     stdin
         .read_to_end(&mut bytes)
         .context("could not read the piped image")?;
-    decode(&bytes)
+    Ok(bytes)
 }
 
 /// Detects the format from the leading bytes and converts to 8-bit RGBA.

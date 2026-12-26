@@ -18,14 +18,14 @@ cargo install --path .
 
 ## Usage
 
-wzoom reads a PNG, PPM or JPEG image from stdin:
+wzoom opens a PNG, PPM or JPEG image from stdin or a file:
 
 ```sh
 # A screenshot from `grim`
 grim -t ppm - | wzoom
 
 # Any other image
-wzoom < image.png
+wzoom image.png
 ```
 
 Example keybinding for Sway:

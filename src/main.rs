@@ -1,3 +1,4 @@
+mod arguments;
 mod clipboard;
 mod config;
 mod flashlight;
@@ -22,7 +23,9 @@ const HELP: &str = concat!(
     "\
 Shows an image in a fullscreen overlay and lets you zoom into it.
 
-Usage: wzoom [SECTION.SETTING=VALUE]... < IMAGE
+Usage: wzoom [IMAGE] [SECTION.SETTING=VALUE]...
+
+Reads the image from stdin if no file is given.
 
 Example: grim -t ppm - | wzoom zoom.max=20 picker.close_after_copy=true
 
@@ -33,16 +36,13 @@ Options replace settings from the config file. This is a config file with all se
 );
 
 fn main() -> Result<()> {
-    let options: Vec<String> = env::args().skip(1).collect();
-    if options
-        .iter()
-        .any(|option| option == "--help" || option == "-h")
-    {
+    let arguments = arguments::parse(env::args_os().skip(1))?;
+    if arguments.help {
         print!("{HELP}");
         return Ok(());
     }
 
-    let config = config::load(&options)?;
-    let image = thread::spawn(input::load_from_stdin);
+    let config = config::load(&arguments.options)?;
+    let image = thread::spawn(move || input::load(arguments.image.as_deref()));
     wayland::run(image, config)
 }
