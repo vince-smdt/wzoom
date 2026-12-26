@@ -1,6 +1,6 @@
 //! Draws the scene with OpenGL ES 3.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use glow::HasContext;
 use image::RgbaImage;
 
@@ -92,6 +92,7 @@ impl Renderer {
     /// Prepares to draw on `surface`, and uploads `image` to the GPU.
     pub fn new(surface: EglSurface, image: &RgbaImage) -> Result<Self> {
         let gl = surface.load_opengl();
+        ensure_size_is_supported(&gl, image)?;
         create_texture(&gl, IMAGE_SLOT)?;
         create_texture(&gl, LABEL_SLOT)?;
         upload(&gl, IMAGE_SLOT, image)?;
@@ -164,6 +165,17 @@ impl Renderer {
         unsafe { gl.draw_arrays(glow::TRIANGLE_STRIP, 0, SCREEN_CORNERS) };
         self.surface.present()
     }
+}
+
+fn ensure_size_is_supported(gl: &glow::Context, image: &RgbaImage) -> Result<()> {
+    // SAFETY: the OpenGL context is current.
+    let max = unsafe { gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) };
+    let (width, height) = image.dimensions();
+    ensure!(
+        width.max(height) <= max.unsigned_abs(),
+        "the image is {width}x{height}, but the graphics card supports at most {max}x{max}"
+    );
+    Ok(())
 }
 
 /// Creates an empty texture in `slot`.

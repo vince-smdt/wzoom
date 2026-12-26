@@ -128,16 +128,13 @@ impl View {
         horizontal.min(vertical).min(ACTUAL_SIZE)
     }
 
-    /// On each axis, centers the image if it fits on the screen, and otherwise keeps it covering
-    /// the screen.
+    /// Keeps the image covering the area it covers when fully zoomed out, in the middle of the screen.
     fn keep_on_screen(&mut self) {
         for axis in [0, 1] {
-            let space = self.screen[axis] - self.image[axis] * self.zoom.value();
-            self.top_left[axis] = if space >= 0.0 {
-                (space / 2.0).round()
-            } else {
-                self.top_left[axis].clamp(space, 0.0)
-            };
+            let smallest = self.image[axis] * self.min_zoom();
+            let growth = (self.image[axis] * self.zoom.value() - smallest).max(0.0);
+            let centered = ((self.screen[axis] - smallest) / 2.0).round();
+            self.top_left[axis] = self.top_left[axis].clamp(centered - growth, centered);
         }
     }
 }
@@ -325,5 +322,34 @@ mod tests {
         let center = view.pixel_center([1900, 1070]);
 
         assert_eq!(view.pixel_at(center), Some([1900, 1070]));
+    }
+
+    #[test]
+    fn zooming_a_small_image_keeps_the_point_under_the_cursor() {
+        for cursor in [[1620.0, 880.0], [1920.0, 1080.0], [2219.0, 900.0]] {
+            let mut view = view([600, 400]);
+            let start = view.image_rect();
+            let point = image_position(&view, cursor);
+
+            for _ in 0..12 {
+                zoom_fully(&mut view, cursor, 1.0);
+                assert_close(image_position(&view, cursor), point);
+            }
+
+            zoom_fully(&mut view, [100.0, 2000.0], -20.0);
+            assert_eq!(view.image_rect(), start);
+        }
+    }
+
+    #[test]
+    fn small_image_always_covers_its_starting_area() {
+        let mut view = view([600, 400]);
+        zoom_fully(&mut view, CENTER, 10.0);
+
+        view.pan([1e6, 1e6]);
+        assert_close(image_position(&view, [1620.0, 880.0]), [0.0, 0.0]);
+
+        view.pan([-1e6, -1e6]);
+        assert_close(image_position(&view, [2220.0, 1280.0]), [600.0, 400.0]);
     }
 }
