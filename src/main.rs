@@ -4,6 +4,7 @@ mod flashlight;
 mod glide;
 mod input;
 mod keys;
+mod momentum;
 mod picker;
 mod renderer;
 mod scaling;

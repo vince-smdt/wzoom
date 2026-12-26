@@ -106,7 +106,10 @@ impl PointerHandler for Overlay {
                 PointerEventKind::Enter { serial } => {
                     self.enter_serial = *serial;
                     self.update_cursor(qh);
-                    self.mouse_moved(event, qh);
+                    let position = self.scale.position_to_physical(event.position);
+                    if self.viewer.mouse_entered(position) {
+                        self.request_redraw(qh);
+                    }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
                     self.viewer.scrolled(scroll_steps_up(vertical));
@@ -116,14 +119,23 @@ impl PointerHandler for Overlay {
                     button: BTN_LEFT, ..
                 } => self.viewer.button_pressed(),
                 PointerEventKind::Release {
-                    button: BTN_LEFT, ..
+                    button: BTN_LEFT,
+                    time,
+                    ..
                 } => {
-                    if let Some(color) = self.viewer.button_released() {
+                    if let Some(color) = self.viewer.button_released(*time) {
                         self.copy(&color, qh);
+                    } else if self.viewer.is_moving() {
+                        self.request_redraw(qh);
                     }
                 }
                 PointerEventKind::Leave { .. } => self.viewer.mouse_left(),
-                PointerEventKind::Motion { .. } => self.mouse_moved(event, qh),
+                PointerEventKind::Motion { time } => {
+                    let position = self.scale.position_to_physical(event.position);
+                    if self.viewer.mouse_moved(position, *time) {
+                        self.request_redraw(qh);
+                    }
+                }
                 _ => {}
             }
         }
@@ -142,13 +154,6 @@ impl Overlay {
             let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
             shape_device.set_shape(self.enter_serial, Shape::Default);
             shape_device.destroy();
-        }
-    }
-
-    fn mouse_moved(&mut self, event: &PointerEvent, qh: &QueueHandle<Self>) {
-        let position = self.scale.position_to_physical(event.position);
-        if self.viewer.mouse_moved(position) {
-            self.request_redraw(qh);
         }
     }
 }

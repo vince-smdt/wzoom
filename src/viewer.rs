@@ -6,8 +6,9 @@ use std::time::Duration;
 use anyhow::Result;
 use image::{Pixel, Rgb, RgbaImage};
 
-use crate::config::{FlashlightConfig, PickerConfig, ZoomConfig};
+use crate::config::{FlashlightConfig, PanConfig, PickerConfig, ZoomConfig};
 use crate::flashlight::Flashlight;
+use crate::momentum::Momentum;
 use crate::picker::{self, Picker};
 use crate::renderer::{Crosshair, Label, Scene};
 use crate::scaling::Scale;
@@ -19,6 +20,7 @@ const MAX_CLICK_DISTANCE: f64 = 4.0;
 pub struct Viewer {
     image: RgbaImage,
     view: View,
+    momentum: Momentum,
     scale: Scale,
     flashlight: Flashlight,
     picker: Picker,
@@ -38,11 +40,13 @@ impl Viewer {
     pub fn new(
         image: RgbaImage,
         zoom: ZoomConfig,
+        pan: PanConfig,
         flashlight: FlashlightConfig,
         picker: PickerConfig,
     ) -> Self {
         Self {
             view: View::new([image.width(), image.height()], zoom),
+            momentum: Momentum::new(pan.glide),
             scale: Scale::default(),
             image,
             flashlight: Flashlight::new(flashlight),
@@ -58,17 +62,22 @@ impl Viewer {
         self.scale = scale;
     }
 
+    /// Starts a click or a drag. Catching the moving image counts as a drag.
     pub fn button_pressed(&mut self) {
         self.press = self.mouse_position.map(|start| Press {
             start,
-            is_drag: false,
+            is_drag: self.momentum.is_moving(),
         });
+        self.momentum.stop();
     }
 
-    /// Returns the color to copy, such as `#1e1e2e`, if this was a click with the picker on.
-    pub fn button_released(&mut self) -> Option<String> {
-        let was_click = self.press.take().is_some_and(|press| !press.is_drag);
-        if was_click && self.picker.is_on() {
+    /// Lets the image keep moving after a drag. After a click with the picker on, returns the color
+    /// to copy, such as `#1e1e2e`. `time` is in milliseconds.
+    pub fn button_released(&mut self, time: u32) -> Option<String> {
+        if self.press.take()?.is_drag {
+            self.momentum.release(time);
+            None
+        } else if self.picker.is_on() {
             self.color_under_mouse().map(picker::hex)
         } else {
             None
@@ -80,6 +89,12 @@ impl Viewer {
         if let Some(color) = self.color_under_mouse() {
             self.picker.show_copied(color);
         }
+    }
+
+    /// Returns whether a redraw is needed.
+    pub fn mouse_entered(&mut self, position: [f64; 2]) -> bool {
+        self.mouse_position = Some(position);
+        self.flashlight.is_on() || self.picker.is_on()
     }
 
     pub fn mouse_left(&mut self) {
@@ -103,8 +118,8 @@ impl Viewer {
     }
 
     /// Moves the crosshair, the flashlight, and the image while the button is held. Returns whether
-    /// a redraw is needed.
-    pub fn mouse_moved(&mut self, position: [f64; 2]) -> bool {
+    /// a redraw is needed. `time` is in milliseconds.
+    pub fn mouse_moved(&mut self, position: [f64; 2], time: u32) -> bool {
         let previous = self.mouse_position.replace(position);
         if let Some(press) = &mut self.press
             && let Some(previous) = previous
@@ -113,6 +128,7 @@ impl Viewer {
             press.is_drag |= x.hypot(y) > MAX_CLICK_DISTANCE * self.scale.factor();
             self.view
                 .pan([0, 1].map(|axis| position[axis] - previous[axis]));
+            self.momentum.track(position, time);
         }
         self.press.is_some() || self.flashlight.is_on() || self.picker.is_on()
     }
@@ -123,21 +139,27 @@ impl Viewer {
         if self.ctrl_held && self.flashlight.is_on() {
             self.flashlight.resize(steps);
         } else if let Some(position) = self.mouse_position {
+            self.momentum.stop();
             self.view.zoom_at(position, steps);
         }
     }
 
     pub fn reset_zoom(&mut self) {
+        self.momentum.stop();
         self.view.reset_zoom();
     }
 
     pub fn is_moving(&self) -> bool {
-        self.view.is_moving() || self.flashlight.is_moving() || self.picker.is_moving()
+        self.view.is_moving()
+            || self.momentum.is_moving()
+            || self.flashlight.is_moving()
+            || self.picker.is_moving()
     }
 
     /// Moves the animations by the amount due after `elapsed`.
     pub fn advance(&mut self, elapsed: Duration) {
         self.view.advance(elapsed);
+        self.view.pan(self.momentum.advance(elapsed));
         self.flashlight.advance(elapsed);
         self.picker.advance(elapsed);
     }
@@ -200,11 +222,12 @@ mod tests {
         let mut viewer = Viewer::new(
             image,
             ZoomConfig::default(),
+            PanConfig::default(),
             FlashlightConfig::default(),
             PickerConfig::default(),
         );
         viewer.set_screen([1000, 1000], Scale::default());
-        viewer.mouse_moved([500.0, 500.0]);
+        viewer.mouse_moved([500.0, 500.0], 0);
         viewer
     }
 
@@ -271,15 +294,15 @@ mod tests {
         scroll(&mut viewer, 3.0);
         let start = image_left(&viewer);
 
-        assert!(!viewer.mouse_moved([600.0, 500.0]));
+        assert!(!viewer.mouse_moved([600.0, 500.0], 0));
         assert_eq!(image_left(&viewer), start);
 
         viewer.button_pressed();
-        assert!(viewer.mouse_moved([700.0, 500.0]));
+        assert!(viewer.mouse_moved([700.0, 500.0], 0));
         assert!((image_left(&viewer) - (start + 100.0)).abs() < 1e-6);
 
-        viewer.button_released();
-        assert!(!viewer.mouse_moved([500.0, 500.0]));
+        viewer.button_released(0);
+        assert!(!viewer.mouse_moved([500.0, 500.0], 0));
         assert!((image_left(&viewer) - (start + 100.0)).abs() < 1e-6);
     }
 
@@ -289,7 +312,7 @@ mod tests {
         assert!(viewer.scene().flashlight.is_none());
 
         viewer.toggle_flashlight();
-        assert!(viewer.mouse_moved([200.0, 300.0]));
+        assert!(viewer.mouse_moved([200.0, 300.0], 0));
 
         let flashlight = viewer.scene().flashlight.unwrap();
         assert_eq!(flashlight.center, [200.0, 300.0]);
@@ -300,12 +323,12 @@ mod tests {
         let mut viewer = viewer();
         viewer.toggle_picker().unwrap();
         viewer.toggle_flashlight();
-        viewer.mouse_moved([200.5, 300.5]);
+        viewer.mouse_moved([200.5, 300.5], 0);
         scroll(&mut viewer, 10.0);
 
         viewer.button_pressed();
 
-        assert_eq!(viewer.button_released().as_deref(), Some("#1e0aff"));
+        assert_eq!(viewer.button_released(0).as_deref(), Some("#1e0aff"));
     }
 
     #[test]
@@ -314,9 +337,9 @@ mod tests {
         viewer.toggle_picker().unwrap();
 
         viewer.button_pressed();
-        viewer.mouse_moved([503.0, 502.0]);
+        viewer.mouse_moved([503.0, 502.0], 0);
 
-        assert_eq!(viewer.button_released().as_deref(), Some("#000000"));
+        assert_eq!(viewer.button_released(0).as_deref(), Some("#000000"));
     }
 
     #[test]
@@ -325,10 +348,10 @@ mod tests {
         viewer.toggle_picker().unwrap();
 
         viewer.button_pressed();
-        viewer.mouse_moved([600.0, 500.0]);
-        viewer.mouse_moved([500.0, 500.0]);
+        viewer.mouse_moved([600.0, 500.0], 0);
+        viewer.mouse_moved([500.0, 500.0], 0);
 
-        assert_eq!(viewer.button_released(), None);
+        assert_eq!(viewer.button_released(0), None);
     }
 
     #[test]
@@ -337,7 +360,7 @@ mod tests {
 
         viewer.button_pressed();
 
-        assert_eq!(viewer.button_released(), None);
+        assert_eq!(viewer.button_released(0), None);
     }
 
     #[test]
@@ -345,11 +368,11 @@ mod tests {
         let mut viewer = viewer();
         viewer.set_screen([2000, 1000], Scale::default());
         viewer.toggle_picker().unwrap();
-        viewer.mouse_moved([100.0, 500.0]);
+        viewer.mouse_moved([100.0, 500.0], 0);
 
         viewer.button_pressed();
 
-        assert_eq!(viewer.button_released(), None);
+        assert_eq!(viewer.button_released(0), None);
     }
 
     #[test]
@@ -358,7 +381,7 @@ mod tests {
         assert!(viewer.scene().crosshair.is_none());
 
         viewer.toggle_picker().unwrap();
-        assert!(viewer.mouse_moved([200.9, 300.1]));
+        assert!(viewer.mouse_moved([200.9, 300.1], 0));
 
         let crosshair = viewer.scene().crosshair.unwrap();
         assert_eq!(crosshair.center, [200.5, 300.5]);
@@ -372,7 +395,7 @@ mod tests {
 
         viewer.toggle_picker().unwrap();
         let before = viewer.scene().label.unwrap();
-        viewer.mouse_moved([510.0, 520.0]);
+        viewer.mouse_moved([510.0, 520.0], 0);
         let after = viewer.scene().label.unwrap();
 
         assert_eq!(after.top_left[0] - before.top_left[0], 10.0);
@@ -382,7 +405,7 @@ mod tests {
     #[test]
     fn flashlight_opens_from_outside_the_screen() {
         let mut viewer = viewer();
-        viewer.mouse_moved([100.0, 200.0]);
+        viewer.mouse_moved([100.0, 200.0], 0);
 
         viewer.toggle_flashlight();
         assert_eq!(flashlight_radius(&viewer), 900_f64.hypot(800.0));
@@ -454,9 +477,68 @@ mod tests {
             viewer.toggle_picker().unwrap();
 
             viewer.button_pressed();
-            viewer.mouse_moved([506.0, 500.0]);
+            viewer.mouse_moved([506.0, 500.0], 0);
 
-            assert_eq!(viewer.button_released().is_some(), is_click);
+            assert_eq!(viewer.button_released(0).is_some(), is_click);
         }
+    }
+
+    /// Zooms in and drags to the right for 40 ms at 1000 pixels per second, without letting go.
+    fn drag(viewer: &mut Viewer) {
+        scroll(viewer, 5.0);
+        viewer.button_pressed();
+        for step in 1..=4 {
+            viewer.mouse_moved([500.0 + f64::from(step) * 10.0, 500.0], step * 10);
+        }
+    }
+
+    #[test]
+    fn image_keeps_moving_after_a_drag() {
+        let mut viewer = viewer();
+        drag(&mut viewer);
+        let released_at = image_left(&viewer);
+
+        viewer.button_released(40);
+        assert!(viewer.is_moving());
+        viewer.advance(Duration::from_millis(10));
+        let moved = image_left(&viewer) - released_at;
+        assert!((7.0..=10.0).contains(&moved), "moved {moved}");
+
+        viewer.advance(Duration::from_secs(10));
+        assert!(!viewer.is_moving());
+    }
+
+    #[test]
+    fn pressing_catches_the_image_without_picking() {
+        let mut viewer = viewer();
+        viewer.toggle_picker().unwrap();
+        drag(&mut viewer);
+        viewer.button_released(40);
+        viewer.advance(Duration::from_millis(10));
+        let caught_at = image_left(&viewer);
+
+        viewer.button_pressed();
+        viewer.advance(Duration::from_secs(10));
+
+        assert_eq!(image_left(&viewer), caught_at);
+        assert_eq!(viewer.button_released(500), None);
+        assert!(!viewer.is_moving());
+    }
+
+    #[test]
+    fn zooming_stops_the_momentum() {
+        let mut viewer = viewer();
+        drag(&mut viewer);
+        viewer.button_released(40);
+
+        viewer.scrolled(1.0);
+        assert!(!viewer.momentum.is_moving());
+
+        drag(&mut viewer);
+        viewer.button_released(40);
+        viewer.reset_zoom();
+        viewer.advance(Duration::from_secs(10));
+        assert_eq!(image_width(&viewer), 1000.0);
+        assert!(!viewer.is_moving());
     }
 }

@@ -39,6 +39,11 @@ impl Transition {
         }
     }
 
+    /// The distance covered when starting at `speed`, in units per second.
+    pub fn distance_from(&self, speed: f64) -> f64 {
+        speed * self.duration.as_secs_f64() / f64::from(EASING_POWER)
+    }
+
     /// Share of the distance that is left, from 1 at the start to 0 at the end.
     pub fn remaining(&self) -> f64 {
         (1.0 - self.progress).powi(EASING_POWER)

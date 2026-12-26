@@ -5,6 +5,9 @@ step = 1.25        # zoom factor per scroll step
 smoothing_ms = 150 # duration of the zoom animation
 max = 64.0         # maximum zoom factor
 
+[pan]
+glide_ms = 400     # how long the image keeps moving after a drag, 0 to turn it off
+
 [flashlight]
 radius = 150       # radius of the bright circle in pixels
 step = 1.25        # radius factor per scroll step with Ctrl held

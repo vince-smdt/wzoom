@@ -89,7 +89,13 @@ pub fn run(image: JoinHandle<Result<RgbaImage>>, config: Config) -> Result<()> {
         viewport,
         logical_size: None,
         scale: Scale::default(),
-        viewer: Viewer::new(image, config.zoom, config.flashlight, config.picker.clone()),
+        viewer: Viewer::new(
+            image,
+            config.zoom,
+            config.pan,
+            config.flashlight,
+            config.picker.clone(),
+        ),
         picker: config.picker,
         renderer,
         key_bindings: config.keys,
@@ -135,7 +141,7 @@ pub struct Overlay {
     /// Set until the compositor is ready for the next frame.
     frame_requested: bool,
     redraw_needed: bool,
-    /// When the previous frame was drawn, if something is still moving.
+    /// When the previous frame was drawn or the movement started, if something is still moving.
     previous_frame: Option<Instant>,
     exit: bool,
 }
@@ -149,6 +155,9 @@ impl Overlay {
 
     /// Draws now, or as soon as the compositor is ready for the next frame.
     fn request_redraw(&mut self, qh: &QueueHandle<Self>) {
+        if self.viewer.is_moving() {
+            self.previous_frame.get_or_insert_with(Instant::now);
+        }
         if self.frame_requested {
             self.redraw_needed = true;
         } else {

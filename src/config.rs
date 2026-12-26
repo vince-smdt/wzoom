@@ -18,6 +18,7 @@ use crate::text;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub zoom: ZoomConfig,
+    pub pan: PanConfig,
     pub flashlight: FlashlightConfig,
     pub picker: PickerConfig,
     pub keys: KeyBindings,
@@ -54,6 +55,22 @@ impl ZoomConfig {
             "zoom.max must be at least 1, but is {max}"
         );
         Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PanConfig {
+    /// How long the image keeps moving after a drag. 0 turns it off.
+    #[serde(rename = "glide_ms", deserialize_with = "milliseconds")]
+    pub glide: Duration,
+}
+
+impl Default for PanConfig {
+    fn default() -> Self {
+        Self {
+            glide: Duration::from_millis(400),
+        }
     }
 }
 
@@ -229,6 +246,7 @@ mod tests {
             "[zoom]\nstep = 1.01",
             "[zoom]\nmax = 1",
             "[zoom]\nsmoothing_ms = 0",
+            "[pan]\nglide_ms = 0",
             "[flashlight]\nradius = 10",
             "[flashlight]\nradius = 3000",
             "[flashlight]\nstep = 1.01",
@@ -267,6 +285,7 @@ mod tests {
             ("zoom", "max = inf", zoom_max),
             ("zoom", "smoothing_ms = -1", "expected u32"),
             ("zoom", "smoothing_ms = 1.5", "expected u32"),
+            ("pan", "glide_ms = -1", "expected u32"),
             ("flashlight", "radius = 9.99", radius),
             ("flashlight", "radius = 3000.01", radius),
             ("flashlight", "radius = -150", radius),
