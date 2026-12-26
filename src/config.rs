@@ -9,6 +9,7 @@ use std::{env, fs, io};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer};
+use toml::{Table, Value};
 
 use crate::flashlight::RADIUS_LIMITS;
 use crate::keys::KeyBindings;
@@ -180,9 +181,10 @@ fn ensure_between<T: PartialOrd + Display>(
     Ok(())
 }
 
-/// Reads the config file. Settings that are missing, or the whole file, get their defaults.
-pub fn load() -> Result<Config> {
-    load_from(&path()?)
+/// Reads the config file, then applies `options` such as `zoom.max=20`. Settings that are missing,
+/// or the whole file, get their defaults.
+pub fn load(options: &[String]) -> Result<Config> {
+    load_from(&path()?, options)
 }
 
 fn path() -> Result<PathBuf> {
@@ -194,17 +196,59 @@ fn path() -> Result<PathBuf> {
     Ok(config_home.join("wzoom/config.toml"))
 }
 
-fn load_from(path: &Path) -> Result<Config> {
+fn load_from(path: &Path, options: &[String]) -> Result<Config> {
     let text = match fs::read_to_string(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         result => result.with_context(|| format!("could not read {}", path.display()))?,
     };
-    parse(&text).with_context(|| format!("invalid config in {}", path.display()))
+    let config = parse(&text).with_context(|| format!("invalid config in {}", path.display()))?;
+    if options.is_empty() {
+        Ok(config)
+    } else {
+        parse_with_options(&text, options).context("invalid options")
+    }
 }
 
 fn parse(text: &str) -> Result<Config> {
-    let config: Config = toml::from_str(text)?;
+    validated(toml::from_str(text)?)
+}
 
+fn parse_with_options(text: &str, options: &[String]) -> Result<Config> {
+    let mut settings: Table = toml::from_str(text)?;
+    for option in options {
+        apply(option, &mut settings)?;
+    }
+    validated(settings.try_into()?)
+}
+
+/// Sets one `section.setting=value` in `settings`.
+fn apply(option: &str, settings: &mut Table) -> Result<()> {
+    let (section, setting, value) = option
+        .split_once('=')
+        .and_then(|(name, value)| {
+            let (section, setting) = name.split_once('.')?;
+            Some((section, setting, value))
+        })
+        .with_context(|| format!("expected section.setting=value, but got `{option}`"))?;
+
+    settings
+        .entry(section)
+        .or_insert_with(|| Table::new().into())
+        .as_table_mut()
+        .with_context(|| format!("`{section}` is not a section"))?
+        .insert(setting.to_string(), parse_value(value));
+    Ok(())
+}
+
+/// Reads a TOML value. Anything else is text, so that text needs no quotes.
+fn parse_value(value: &str) -> Value {
+    toml::from_str::<Table>(&format!("value = {value}"))
+        .ok()
+        .and_then(|mut table| table.remove("value"))
+        .unwrap_or_else(|| value.into())
+}
+
+fn validated(config: Config) -> Result<Config> {
     config.zoom.validate()?;
     config.flashlight.validate()?;
     config.picker.validate()?;
@@ -218,7 +262,7 @@ mod tests {
 
     #[test]
     fn missing_file_gives_the_defaults() {
-        let config = load_from(Path::new("/nonexistent/config.toml")).unwrap();
+        let config = load_from(Path::new("/nonexistent/config.toml"), &[]).unwrap();
 
         assert_eq!(config, Config::default());
     }
@@ -363,5 +407,60 @@ mod tests {
     fn assert_rejected(text: &str, expected: &str) {
         let error = parse(text).expect_err(text).to_string();
         assert!(error.contains(expected), "{text:?} gave: {error}");
+    }
+
+    fn with_options(text: &str, options: &[&str]) -> Result<Config> {
+        let options: Vec<_> = options.iter().map(ToString::to_string).collect();
+        parse_with_options(text, &options)
+    }
+
+    #[test]
+    fn options_replace_settings() {
+        let file = "[zoom]\nstep = 2\nmax = 10";
+        let config = with_options(
+            file,
+            &[
+                "zoom.max=20",
+                "pan.glide_ms=0",
+                "picker.close_after_copy=true",
+                "picker.font=Fira Code",
+                "keys.quit=[\"x\", \"F1\"]",
+            ],
+        )
+        .unwrap();
+
+        let expected = "[zoom]\nstep = 2\nmax = 20\n[pan]\nglide_ms = 0\n[picker]\n\
+            close_after_copy = true\nfont = \"Fira Code\"\n[keys]\nquit = [\"x\", \"F1\"]";
+        assert_eq!(config, parse(expected).unwrap());
+    }
+
+    #[test]
+    fn last_option_wins() {
+        let config = with_options("", &["zoom.max=20", "zoom.max=30"]).unwrap();
+
+        assert_eq!(config.zoom.max, 30.0);
+    }
+
+    #[test]
+    fn rejects_invalid_options() {
+        for (option, expected) in [
+            (
+                "--picker",
+                "expected section.setting=value, but got `--picker`",
+            ),
+            ("zoom=2", "expected section.setting=value, but got `zoom=2`"),
+            (
+                "zoom.max",
+                "expected section.setting=value, but got `zoom.max`",
+            ),
+            ("zoom.max=0", "zoom.max must be at least 1"),
+            ("zoom.max=big", "expected f64"),
+            ("zoom.speed=2", "unknown field `speed`"),
+            ("zom.max=2", "unknown field `zom`"),
+            ("keys.quit=[]", "keys.quit must have at least one key"),
+        ] {
+            let error = with_options("", &[option]).expect_err(option).to_string();
+            assert!(error.contains(expected), "{option:?} gave: {error}");
+        }
     }
 }

@@ -51,6 +51,14 @@ bindsym $mod+z exec grim -t ppm - | wzoom
 
 Copy [`config.example.toml`](config.example.toml) to `~/.config/wzoom/config.toml`. It lists all settings with their defaults. Every setting is optional.
 
+Settings passed as `section.setting=value` override the config file:
+
+```sh
+grim -t ppm - | wzoom zoom.max=20 picker.close_after_copy=true
+```
+
+`wzoom --help` lists all settings.
+
 ## AI Notice
 
 This tool was made with heavy assistance from Claude Opus 5.6.
