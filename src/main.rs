@@ -1,5 +1,6 @@
 mod arguments;
 mod clipboard;
+mod color;
 mod config;
 mod flashlight;
 mod glide;

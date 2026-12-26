@@ -6,8 +6,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult, Limits, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult, Limits, Pixel, RgbaImage};
 
+use crate::color::mix;
 use crate::renderer::BACKGROUND;
 
 /// Decodes the image in `file`, or from stdin without a file.
@@ -54,22 +55,10 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage> {
 /// Puts the image on the background color.
 fn fill_transparency(image: &mut RgbaImage) {
     for pixel in image.pixels_mut() {
-        let [red, green, blue, alpha] = pixel.0;
-        let [r, g, b] = BACKGROUND.0;
-        pixel.0 = [
-            mix(r, red, alpha),
-            mix(g, green, alpha),
-            mix(b, blue, alpha),
-            u8::MAX,
-        ];
+        let [.., alpha] = pixel.0;
+        let [red, green, blue] = mix(BACKGROUND, pixel.to_rgb(), alpha).0;
+        pixel.0 = [red, green, blue, u8::MAX];
     }
-}
-
-/// Goes from `background` at alpha 0 to `color` at alpha 255.
-fn mix(background: u8, color: u8, alpha: u8) -> u8 {
-    let [background, color, alpha, max] = [background, color, alpha, u8::MAX].map(u32::from);
-    let sum = color * alpha + background * (max - alpha);
-    ((sum + max / 2) / max) as u8
 }
 
 /// Applies the rotation stored in the image. Unreadable rotations are ignored.

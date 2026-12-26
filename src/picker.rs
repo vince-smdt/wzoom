@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::Result;
 use image::{Rgb, Rgba, RgbaImage};
 
+use crate::color::mix;
 use crate::config::PickerConfig;
 use crate::scaling::Scale;
 use crate::text::{Font, TextImage};
@@ -147,16 +148,6 @@ fn fill_bordered(
             image.put_pixel(left + x, top + y, opaque(color));
         }
     }
-}
-
-/// Blends from `background` to `foreground` as `coverage` goes from 0 to 255.
-fn mix(background: Rgb<u8>, foreground: Rgb<u8>, coverage: u8) -> Rgb<u8> {
-    let coverage = u32::from(coverage);
-    Rgb([0, 1, 2].map(|channel| {
-        let from = u32::from(background[channel]) * (255 - coverage);
-        let to = u32::from(foreground[channel]) * coverage;
-        ((from + to) / 255) as u8
-    }))
 }
 
 fn opaque(Rgb([red, green, blue]): Rgb<u8>) -> Rgba<u8> {
