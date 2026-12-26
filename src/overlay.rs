@@ -3,10 +3,12 @@
 
 mod controls;
 
+use std::time::Instant;
+
 use anyhow::{Context, Result};
 use image::RgbaImage;
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_dispatch2, delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
@@ -69,6 +71,7 @@ pub fn run(image: &RgbaImage) -> Result<()> {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
+        surface: layer.wl_surface().clone(),
         viewport,
         logical_size: None,
         scale: Scale::default(),
@@ -79,6 +82,9 @@ pub fn run(image: &RgbaImage) -> Result<()> {
         cursor_shapes,
         mouse_focus: MouseFocus::bind(&globals, &qh)?,
         result: Ok(()),
+        frame_requested: false,
+        redraw_needed: false,
+        previous_frame: None,
         exit: false,
     };
     while !overlay.exit {
@@ -93,6 +99,7 @@ pub struct Overlay {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
+    surface: WlSurface,
     viewport: WpViewport,
     /// Set by the first `configure`.
     logical_size: Option<(u32, u32)>,
@@ -104,34 +111,64 @@ pub struct Overlay {
     cursor_shapes: CursorShapeManager,
     mouse_focus: MouseFocus,
     result: Result<()>,
+    /// Set until the compositor is ready for the next frame.
+    frame_requested: bool,
+    redraw_needed: bool,
+    /// When the previous frame was drawn, if the view is still moving.
+    previous_frame: Option<Instant>,
     exit: bool,
 }
 
 impl Overlay {
     /// Stores the new scale and redraws.
-    pub fn scale_changed(&mut self, scale: Scale) {
+    pub fn scale_changed(&mut self, scale: Scale, qh: &QueueHandle<Self>) {
         self.scale = scale;
-        self.redraw();
+        self.request_redraw(qh);
+    }
+
+    /// Draws now, or as soon as the compositor is ready for the next frame.
+    fn request_redraw(&mut self, qh: &QueueHandle<Self>) {
+        if self.frame_requested {
+            self.redraw_needed = true;
+        } else {
+            self.redraw(qh);
+        }
     }
 
     /// Draws at the current size and scale. Does nothing before the first `configure`.
-    fn redraw(&mut self) {
+    fn redraw(&mut self, qh: &QueueHandle<Self>) {
         if let Some((width, height)) = self.logical_size
-            && let Err(error) = self.draw(width, height)
+            && let Err(error) = self.draw(width, height, qh)
         {
             self.fail(error);
         }
     }
 
-    /// Draws in physical pixels and shows the result at the given logical size.
-    fn draw(&mut self, width: u32, height: u32) -> Result<()> {
+    /// Draws in physical pixels, shows the result at the given logical size, and asks the
+    /// compositor to call `frame` when it is ready for the next one.
+    fn draw(&mut self, width: u32, height: u32, qh: &QueueHandle<Self>) -> Result<()> {
         self.viewport
             .set_destination(i32::try_from(width)?, i32::try_from(height)?);
         let screen = [width, height].map(|length| self.scale.to_physical(length));
         self.view.set_screen(screen);
+        self.advance_view();
         self.renderer
             .resize(i32::try_from(screen[0])?, i32::try_from(screen[1])?);
+
+        self.surface
+            .frame(qh, FrameCallbackData(self.surface.clone()));
+        self.frame_requested = true;
+        self.redraw_needed = false;
         self.renderer.draw(self.view.image_rect())
+    }
+
+    /// Moves the view by the time passed since the previous frame.
+    fn advance_view(&mut self) {
+        let now = Instant::now();
+        if let Some(previous) = self.previous_frame {
+            self.view.advance(now - previous);
+        }
+        self.previous_frame = self.view.is_moving().then_some(now);
     }
 
     /// Stops the event loop and makes `run` return `error`.
@@ -150,13 +187,13 @@ impl LayerShellHandler for Overlay {
     fn configure(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _: &LayerSurface,
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
         self.logical_size = Some(configure.new_size);
-        self.redraw();
+        self.request_redraw(qh);
     }
 }
 
@@ -179,7 +216,13 @@ impl CompositorHandler for Overlay {
     ) {
     }
 
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) {}
+    /// Called when the compositor is ready for the next frame.
+    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &WlSurface, _: u32) {
+        self.frame_requested = false;
+        if self.redraw_needed || self.view.is_moving() {
+            self.redraw(qh);
+        }
+    }
 
     /// Called when the surface becomes visible on an output.
     fn surface_enter(

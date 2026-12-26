@@ -31,6 +31,7 @@ const CONFIG_ATTRIBUTES: [egl::Int; 11] = [
     egl::NONE,
 ];
 const CONTEXT_ATTRIBUTES: [egl::Int; 3] = [egl::CONTEXT_MAJOR_VERSION, 3, egl::NONE];
+const SWAP_WITHOUT_WAITING: egl::Int = 0;
 const SIZE_UNTIL_RESIZED: (i32, i32) = (1, 1);
 const BACKGROUND_GRAY: f32 = 32.0 / 255.0;
 const OPAQUE: f32 = 1.0;
@@ -82,6 +83,8 @@ impl Renderer {
                 .context("could not create an EGL surface")?;
         egl.make_current(display, Some(surface), Some(surface), Some(context))
             .context("could not activate the OpenGL context")?;
+        egl.swap_interval(display, SWAP_WITHOUT_WAITING)
+            .context("could not turn off waiting for the screen")?;
 
         // SAFETY: the OpenGL context is current, and EGL returns its function pointers.
         let gl = unsafe {

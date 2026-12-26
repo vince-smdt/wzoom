@@ -1,6 +1,11 @@
 //! Tracks which part of the image is visible. Positions and sizes are `[x, y]` in physical pixels.
 
+use std::time::Duration;
+
 const ZOOM_PER_SCROLL_STEP: f64 = 1.25;
+/// Each time this passes, the remaining zoom distance shrinks to about a third.
+const ZOOM_SMOOTHING: Duration = Duration::from_millis(40);
+const ZOOM_SNAP_RATIO: f64 = 1.001;
 const ACTUAL_SIZE: f64 = 1.0;
 const MAX_ZOOM: f64 = 64.0;
 
@@ -17,6 +22,9 @@ pub struct View {
     screen: [f64; 2],
     /// Screen pixels per image pixel.
     zoom: f64,
+    target_zoom: f64,
+    /// Screen position that stays in place while zooming.
+    zoom_center: [f64; 2],
     /// Screen position of the top left corner of the image.
     top_left: [f64; 2],
 }
@@ -27,6 +35,8 @@ impl View {
             image: image.map(f64::from),
             screen: [0.0; 2],
             zoom: ACTUAL_SIZE,
+            target_zoom: ACTUAL_SIZE,
+            zoom_center: [0.0; 2],
             top_left: [0.0; 2],
         }
     }
@@ -37,21 +47,40 @@ impl View {
         if screen != self.screen {
             self.screen = screen;
             self.zoom = self.min_zoom();
+            self.target_zoom = self.zoom;
             self.keep_on_screen();
         }
     }
 
-    /// Zooms in for positive `scroll_steps` and out for negative, keeping the image point under
-    /// `cursor` in place.
+    /// Starts zooming in for positive `scroll_steps` and out for negative, keeping the image point
+    /// under `cursor` in place. `advance` performs the movement.
     pub fn zoom_at(&mut self, cursor: [f64; 2], scroll_steps: f64) {
-        let old_zoom = self.zoom;
-        self.zoom =
-            (old_zoom * ZOOM_PER_SCROLL_STEP.powf(scroll_steps)).clamp(self.min_zoom(), MAX_ZOOM);
+        self.zoom_center = cursor;
+        self.target_zoom = (self.target_zoom * ZOOM_PER_SCROLL_STEP.powf(scroll_steps))
+            .clamp(self.min_zoom(), MAX_ZOOM);
+    }
 
-        let ratio = self.zoom / old_zoom;
-        for (top_left, cursor) in self.top_left.iter_mut().zip(cursor) {
-            *top_left = cursor - (cursor - *top_left) * ratio;
+    pub fn is_moving(&self) -> bool {
+        self.zoom != self.target_zoom
+    }
+
+    /// Moves the zoom towards its target by the amount due after `elapsed`.
+    pub fn advance(&mut self, elapsed: Duration) {
+        let remaining = (-elapsed.div_duration_f64(ZOOM_SMOOTHING)).exp();
+        let mut distance_to_target = (self.zoom / self.target_zoom).powf(remaining);
+        if (ZOOM_SNAP_RATIO.recip()..ZOOM_SNAP_RATIO).contains(&distance_to_target) {
+            distance_to_target = 1.0;
         }
+        self.set_zoom(self.target_zoom * distance_to_target);
+    }
+
+    /// Changes the zoom, keeping the image point at `zoom_center` in place.
+    fn set_zoom(&mut self, zoom: f64) {
+        let ratio = zoom / self.zoom;
+        for (top_left, center) in self.top_left.iter_mut().zip(self.zoom_center) {
+            *top_left = center - (center - *top_left) * ratio;
+        }
+        self.zoom = zoom;
         self.keep_on_screen();
     }
 
@@ -99,6 +128,12 @@ mod tests {
         view
     }
 
+    fn zoom_fully(view: &mut View, cursor: [f64; 2], scroll_steps: f64) {
+        view.zoom_at(cursor, scroll_steps);
+        view.advance(Duration::from_secs(10));
+        assert!(!view.is_moving());
+    }
+
     /// The image position shown at `cursor`.
     fn image_position(view: &View, cursor: [f64; 2]) -> [f64; 2] {
         [0, 1].map(|axis| (cursor[axis] - view.top_left[axis]) / view.zoom)
@@ -140,18 +175,18 @@ mod tests {
         let cursor = [1000.0, 500.0];
 
         for _ in 0..5 {
-            view.zoom_at(cursor, 1.0);
+            zoom_fully(&mut view, cursor, 1.0);
             assert_close(image_position(&view, cursor), cursor);
         }
-        assert_eq!(view.zoom, ZOOM_PER_SCROLL_STEP.powi(5));
+        assert!((view.zoom - ZOOM_PER_SCROLL_STEP.powi(5)).abs() < 1e-9);
     }
 
     #[test]
     fn zooming_out_elsewhere_returns_to_the_whole_image() {
         let mut view = view(SCREEN);
 
-        view.zoom_at([100.0, 100.0], 6.0);
-        view.zoom_at([3000.0, 2000.0], -20.0);
+        zoom_fully(&mut view, [100.0, 100.0], 6.0);
+        zoom_fully(&mut view, [3000.0, 2000.0], -20.0);
 
         assert_eq!(view.image_rect(), WHOLE_SCREEN);
     }
@@ -160,7 +195,7 @@ mod tests {
     fn zoom_stops_at_the_maximum() {
         let mut view = view(SCREEN);
 
-        view.zoom_at(CENTER, 1000.0);
+        zoom_fully(&mut view, CENTER, 1000.0);
 
         assert_eq!(view.zoom, MAX_ZOOM);
         assert_close(image_position(&view, CENTER), CENTER);
@@ -170,10 +205,40 @@ mod tests {
     fn setting_the_same_screen_size_keeps_the_zoom() {
         let mut view = view(SCREEN);
 
-        view.zoom_at(CENTER, 3.0);
+        zoom_fully(&mut view, CENTER, 3.0);
         let before = view.image_rect();
         view.set_screen(SCREEN);
 
         assert_eq!(view.image_rect(), before);
+    }
+
+    #[test]
+    fn zoom_glides_to_the_target() {
+        let mut view = view(SCREEN);
+        let cursor = [1000.0, 500.0];
+        view.zoom_at(cursor, 3.0);
+
+        let mut frames = 0;
+        while view.is_moving() {
+            let previous_zoom = view.zoom;
+            view.advance(Duration::from_millis(16));
+            assert!(view.zoom > previous_zoom && view.zoom <= view.target_zoom);
+            assert_close(image_position(&view, cursor), cursor);
+            frames += 1;
+        }
+        assert!((5..30).contains(&frames), "took {frames} frames");
+    }
+
+    #[test]
+    fn zoom_speed_does_not_depend_on_the_frame_rate() {
+        let [mut slow, mut fast] = [view(SCREEN), view(SCREEN)];
+        slow.zoom_at(CENTER, 3.0);
+        fast.zoom_at(CENTER, 3.0);
+
+        slow.advance(Duration::from_millis(20));
+        fast.advance(Duration::from_millis(10));
+        fast.advance(Duration::from_millis(10));
+
+        assert!((slow.zoom - fast.zoom).abs() < 1e-9);
     }
 }

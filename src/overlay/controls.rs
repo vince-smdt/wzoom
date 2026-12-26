@@ -110,7 +110,7 @@ impl PointerHandler for Overlay {
                 PointerEventKind::Axis { vertical, .. } => {
                     let cursor = self.scale.position_to_physical(event.position);
                     self.view.zoom_at(cursor, -scroll_steps_down(vertical));
-                    self.redraw();
+                    self.request_redraw(qh);
                 }
                 _ => {}
             }

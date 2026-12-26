@@ -70,10 +70,10 @@ impl Dispatch2<WpFractionalScaleV1, Overlay> for ScaleEvents {
         _: &WpFractionalScaleV1,
         event: Event,
         _: &Connection,
-        _: &QueueHandle<Overlay>,
+        qh: &QueueHandle<Overlay>,
     ) {
         if let Event::PreferredScale { scale } = event {
-            overlay.scale_changed(Scale(scale));
+            overlay.scale_changed(Scale(scale), qh);
         }
     }
 }
