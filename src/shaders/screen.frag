@@ -3,6 +3,14 @@ precision highp float;
 
 const vec3 BACKGROUND = vec3(32.0 / 255.0);
 const vec3 BLACK = vec3(0.0);
+const vec3 WHITE = vec3(1.0);
+
+// In pixels.
+const float OUTLINE_WIDTH = 2.0;
+const float CROSSHAIR_WIDTH = 2.0;
+const float BORDER_WIDTH = 1.0;
+const float GAP_AROUND_PIXEL = 12.0;
+const float ROUNDING_TOLERANCE = 0.01;
 
 uniform sampler2D image;
 
@@ -14,9 +22,13 @@ uniform vec2 image_size;
 uniform vec2 screen_size;
 uniform vec2 flashlight_center;
 uniform float flashlight_radius;
+uniform vec2 crosshair_center;
+uniform float crosshair_pixel_size;
 
 // Darkness ratio outside the circle, from 0 to 1.
 uniform float flashlight_darkness;
+
+uniform bool crosshair_visible;
 
 in vec2 screen_position;
 out vec4 color;
@@ -33,7 +45,27 @@ float outside_flashlight() {
     return smoothstep(-1.0, 1.0, from_edge);
 }
 
+// White lines with a black border, visible on any color.
+vec3 with_crosshair(vec3 background) {
+    vec2 from_center = abs(screen_position * screen_size - crosshair_center);
+    float from_lines = min(from_center.x, from_center.y) - CROSSHAIR_WIDTH / 2.0 + ROUNDING_TOLERANCE;
+    float from_pixel = max(from_center.x, from_center.y) - crosshair_pixel_size / 2.0;
+
+    float from_white = 1e9;
+    if (from_pixel > GAP_AROUND_PIXEL) {
+        from_white = from_lines;
+    } else if (crosshair_pixel_size > 0.0 && from_pixel > 0.0) {
+        from_white = from_pixel - OUTLINE_WIDTH;
+    }
+
+    if (from_white < 0.0) return WHITE;
+    if (from_white < BORDER_WIDTH) return BLACK;
+    return background;
+}
+
 void main() {
     float darkness = flashlight_darkness * outside_flashlight();
-    color = vec4(mix(image_or_background(), BLACK, darkness), 1.0);
+    vec3 result = mix(image_or_background(), BLACK, darkness);
+    if (crosshair_visible) result = with_crosshair(result);
+    color = vec4(result, 1.0);
 }

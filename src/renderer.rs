@@ -39,6 +39,14 @@ const SCREEN_CORNERS: i32 = 4;
 pub struct Scene {
     pub image: ImageRect,
     pub flashlight: Option<Spotlight>,
+    pub crosshair: Option<Crosshair>,
+}
+
+/// Two lines across the screen and an outline around one image pixel, in physical pixels.
+pub struct Crosshair {
+    pub center: [f32; 2],
+    /// Size of the outlined image pixel, or 0 for no outline.
+    pub pixel_size: f32,
 }
 
 /// A bright circle, in physical pixels, with the area around it darkened.
@@ -68,6 +76,9 @@ struct Uniforms {
     flashlight_center: glow::UniformLocation,
     flashlight_radius: glow::UniformLocation,
     flashlight_darkness: glow::UniformLocation,
+    crosshair_visible: glow::UniformLocation,
+    crosshair_center: glow::UniformLocation,
+    crosshair_pixel_size: glow::UniformLocation,
 }
 
 impl Uniforms {
@@ -84,6 +95,9 @@ impl Uniforms {
             flashlight_center: find("flashlight_center")?,
             flashlight_radius: find("flashlight_radius")?,
             flashlight_darkness: find("flashlight_darkness")?,
+            crosshair_visible: find("crosshair_visible")?,
+            crosshair_center: find("crosshair_center")?,
+            crosshair_pixel_size: find("crosshair_pixel_size")?,
         })
     }
 }
@@ -180,6 +194,18 @@ impl Renderer {
         set_pair(&uniforms.flashlight_center, flashlight.center);
         set_number(&uniforms.flashlight_radius, flashlight.radius);
         set_number(&uniforms.flashlight_darkness, flashlight.darkness);
+
+        // SAFETY: the OpenGL context is current.
+        unsafe {
+            gl.uniform_1_i32(
+                Some(&uniforms.crosshair_visible),
+                scene.crosshair.is_some().into(),
+            );
+        }
+        if let Some(crosshair) = scene.crosshair {
+            set_pair(&uniforms.crosshair_center, crosshair.center);
+            set_number(&uniforms.crosshair_pixel_size, crosshair.pixel_size);
+        }
 
         // SAFETY: the OpenGL context is current.
         unsafe { gl.draw_arrays(glow::TRIANGLE_STRIP, 0, SCREEN_CORNERS) };

@@ -11,6 +11,7 @@ use xkbcommon::xkb;
 pub enum Action {
     Quit,
     ToggleFlashlight,
+    TogglePicker,
 }
 
 /// The keys that trigger each action.
@@ -19,6 +20,7 @@ pub enum Action {
 pub struct KeyBindings {
     pub quit: Vec<Key>,
     pub flashlight: Vec<Key>,
+    pub picker: Vec<Key>,
 }
 
 impl Default for KeyBindings {
@@ -26,6 +28,7 @@ impl Default for KeyBindings {
         Self {
             quit: vec![Key(Keysym::Escape), Key(Keysym::q)],
             flashlight: vec![Key(Keysym::f)],
+            picker: vec![Key(Keysym::p)],
         }
     }
 }
@@ -57,6 +60,7 @@ impl KeyBindings {
         [
             (&self.quit, Action::Quit),
             (&self.flashlight, Action::ToggleFlashlight),
+            (&self.picker, Action::TogglePicker),
         ]
         .into_iter()
         .flat_map(|(keys, action)| keys.iter().map(move |key| (key, action)))
@@ -91,6 +95,7 @@ mod tests {
         assert_eq!(bindings.action(Keysym::Escape), Some(Action::Quit));
         assert_eq!(bindings.action(Keysym::q), Some(Action::Quit));
         assert_eq!(bindings.action(Keysym::f), Some(Action::ToggleFlashlight));
+        assert_eq!(bindings.action(Keysym::p), Some(Action::TogglePicker));
         assert_eq!(bindings.action(Keysym::x), None);
     }
 

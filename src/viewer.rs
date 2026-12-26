@@ -3,28 +3,43 @@
 
 use std::time::Duration;
 
+use image::RgbaImage;
+
 use crate::config::{FlashlightConfig, ZoomConfig};
 use crate::flashlight::Flashlight;
-use crate::renderer::Scene;
+use crate::renderer::{Crosshair, Scene};
 use crate::scaling::Scale;
 use crate::view::View;
 
+/// Moving farther than this with the button held is a drag instead of a click.
+const MAX_CLICK_DISTANCE: f64 = 6.0;
+
 pub struct Viewer {
+    image: RgbaImage,
     view: View,
     flashlight: Flashlight,
+    picker_on: bool,
     /// Set once the mouse is over the overlay.
     mouse_position: Option<[f64; 2]>,
-    dragging: bool,
+    /// Set while the left button is held.
+    press: Option<Press>,
     ctrl_held: bool,
 }
 
+struct Press {
+    start: [f64; 2],
+    is_drag: bool,
+}
+
 impl Viewer {
-    pub fn new(image: [u32; 2], zoom: ZoomConfig, flashlight: FlashlightConfig) -> Self {
+    pub fn new(image: RgbaImage, zoom: ZoomConfig, flashlight: FlashlightConfig) -> Self {
         Self {
-            view: View::new(image, zoom),
+            view: View::new([image.width(), image.height()], zoom),
+            image,
+            picker_on: false,
             flashlight: Flashlight::new(flashlight),
             mouse_position: None,
-            dragging: false,
+            press: None,
             ctrl_held: false,
         }
     }
@@ -33,8 +48,25 @@ impl Viewer {
         self.view.set_screen(screen);
     }
 
-    pub fn set_dragging(&mut self, dragging: bool) {
-        self.dragging = dragging;
+    pub fn button_pressed(&mut self) {
+        self.press = self.mouse_position.map(|start| Press {
+            start,
+            is_drag: false,
+        });
+    }
+
+    /// Returns the color to copy, such as `#1e1e2e`, if this was a click with the picker on.
+    pub fn button_released(&mut self) -> Option<String> {
+        let was_click = self.press.take().is_some_and(|press| !press.is_drag);
+        if was_click && self.picker_on {
+            self.color_under_mouse()
+        } else {
+            None
+        }
+    }
+
+    pub fn mouse_left(&mut self) {
+        self.press = None;
     }
 
     pub fn set_ctrl_held(&mut self, held: bool) {
@@ -45,17 +77,27 @@ impl Viewer {
         self.flashlight.toggle();
     }
 
-    /// Moves the flashlight, and the image if it is being dragged. Returns whether a redraw is
-    /// needed.
+    pub fn toggle_picker(&mut self) {
+        self.picker_on = !self.picker_on;
+    }
+
+    pub fn picker_is_on(&self) -> bool {
+        self.picker_on
+    }
+
+    /// Moves the crosshair, the flashlight, and the image while the button is held. Returns whether
+    /// a redraw is needed.
     pub fn mouse_moved(&mut self, position: [f64; 2]) -> bool {
         let previous = self.mouse_position.replace(position);
-        if self.dragging
+        if let Some(press) = &mut self.press
             && let Some(previous) = previous
         {
+            let [x, y] = [0, 1].map(|axis| position[axis] - press.start[axis]);
+            press.is_drag |= x.hypot(y) > MAX_CLICK_DISTANCE;
             self.view
                 .pan([0, 1].map(|axis| position[axis] - previous[axis]));
         }
-        self.dragging || self.flashlight.is_on()
+        self.press.is_some() || self.flashlight.is_on() || self.picker_on
     }
 
     /// Zooms at the mouse, or resizes the flashlight if it is on and Ctrl is held. Scrolling up
@@ -84,21 +126,44 @@ impl Viewer {
             flashlight: self
                 .mouse_position
                 .and_then(|center| self.flashlight.spotlight(center, scale)),
+            crosshair: self
+                .mouse_position
+                .filter(|_| self.picker_on)
+                .map(|position| self.crosshair(position)),
         }
+    }
+
+    /// Marks the image pixel at `position`, or only the position itself outside the image.
+    fn crosshair(&self, position: [f64; 2]) -> Crosshair {
+        let (center, pixel_size) = match self.view.pixel_at(position) {
+            Some(pixel) => (self.view.pixel_center(pixel), self.view.zoom()),
+            None => (position, 0.0),
+        };
+        Crosshair {
+            center: center.map(|position| position as f32),
+            pixel_size: pixel_size as f32,
+        }
+    }
+
+    fn color_under_mouse(&self) -> Option<String> {
+        let [x, y] = self.view.pixel_at(self.mouse_position?)?;
+        let [red, green, blue, _] = self.image.get_pixel(x, y).0;
+        Some(format!("#{red:02x}{green:02x}{blue:02x}"))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use image::Rgba;
+
     use super::*;
 
-    /// A viewer for a 1000x1000 screenshot, with the mouse in the middle.
+    /// A viewer for a black 1000x1000 screenshot with one colored pixel, and the mouse in the
+    /// middle.
     fn viewer() -> Viewer {
-        let mut viewer = Viewer::new(
-            [1000, 1000],
-            ZoomConfig::default(),
-            FlashlightConfig::default(),
-        );
+        let mut image = RgbaImage::new(1000, 1000);
+        image.put_pixel(200, 300, Rgba([0x1e, 0x0a, 0xff, 255]));
+        let mut viewer = Viewer::new(image, ZoomConfig::default(), FlashlightConfig::default());
         viewer.set_screen([1000, 1000]);
         viewer.mouse_moved([500.0, 500.0]);
         viewer
@@ -158,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn mouse_drags_the_image_only_while_dragging() {
+    fn mouse_drags_the_image_only_while_the_button_is_held() {
         let mut viewer = viewer();
         scroll(&mut viewer, 3.0);
         let start = image_left(&viewer);
@@ -166,11 +231,11 @@ mod tests {
         assert!(!viewer.mouse_moved([600.0, 500.0]));
         assert_eq!(image_left(&viewer), start);
 
-        viewer.set_dragging(true);
+        viewer.button_pressed();
         assert!(viewer.mouse_moved([700.0, 500.0]));
         assert!((image_left(&viewer) - (start + 0.1)).abs() < 1e-6);
 
-        viewer.set_dragging(false);
+        viewer.button_released();
         assert!(!viewer.mouse_moved([500.0, 500.0]));
         assert!((image_left(&viewer) - (start + 0.1)).abs() < 1e-6);
     }
@@ -185,5 +250,75 @@ mod tests {
 
         let flashlight = viewer.scene(Scale::default()).flashlight.unwrap();
         assert_eq!(flashlight.center, [200.0, 300.0]);
+    }
+
+    #[test]
+    fn click_picks_the_color_under_the_mouse() {
+        let mut viewer = viewer();
+        viewer.toggle_picker();
+        viewer.toggle_flashlight();
+        viewer.mouse_moved([200.5, 300.5]);
+        scroll(&mut viewer, 10.0);
+
+        viewer.button_pressed();
+
+        assert_eq!(viewer.button_released().as_deref(), Some("#1e0aff"));
+    }
+
+    #[test]
+    fn slightly_shaky_click_still_picks() {
+        let mut viewer = viewer();
+        viewer.toggle_picker();
+
+        viewer.button_pressed();
+        viewer.mouse_moved([503.0, 502.0]);
+
+        assert_eq!(viewer.button_released().as_deref(), Some("#000000"));
+    }
+
+    #[test]
+    fn drag_does_not_pick_even_when_it_returns_to_the_start() {
+        let mut viewer = viewer();
+        viewer.toggle_picker();
+
+        viewer.button_pressed();
+        viewer.mouse_moved([600.0, 500.0]);
+        viewer.mouse_moved([500.0, 500.0]);
+
+        assert_eq!(viewer.button_released(), None);
+    }
+
+    #[test]
+    fn click_does_not_pick_while_the_picker_is_off() {
+        let mut viewer = viewer();
+
+        viewer.button_pressed();
+
+        assert_eq!(viewer.button_released(), None);
+    }
+
+    #[test]
+    fn click_outside_the_image_picks_nothing() {
+        let mut viewer = viewer();
+        viewer.set_screen([2000, 1000]);
+        viewer.toggle_picker();
+        viewer.mouse_moved([100.0, 500.0]);
+
+        viewer.button_pressed();
+
+        assert_eq!(viewer.button_released(), None);
+    }
+
+    #[test]
+    fn crosshair_marks_the_center_of_the_pixel() {
+        let mut viewer = viewer();
+        assert!(viewer.scene(Scale::default()).crosshair.is_none());
+
+        viewer.toggle_picker();
+        assert!(viewer.mouse_moved([200.9, 300.1]));
+
+        let crosshair = viewer.scene(Scale::default()).crosshair.unwrap();
+        assert_eq!(crosshair.center, [200.5, 300.5]);
+        assert_eq!(crosshair.pixel_size, 1.0);
     }
 }

@@ -35,7 +35,8 @@ use smithay_client_toolkit::{
     },
 };
 
-use crate::config::Config;
+use crate::clipboard;
+use crate::config::{Config, PickerConfig};
 use crate::keys::{Action, KeyBindings};
 use crate::mouse_focus::MouseFocus;
 use crate::renderer::Renderer;
@@ -46,7 +47,7 @@ const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
 
 /// Shows `image` in the overlay and blocks until the user quits, or the compositor closes it.
-pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
+pub fn run(image: RgbaImage, config: Config) -> Result<()> {
     let connection = Connection::connect_to_env().context("could not connect to Wayland")?;
     let (globals, mut events) =
         registry_queue_init(&connection).context("could not list Wayland globals")?;
@@ -69,6 +70,7 @@ pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
     let viewport = scaling::track(&globals, &qh, layer.wl_surface())?;
     layer.commit();
 
+    let renderer = Renderer::new(&connection, layer.wl_surface(), &image)?;
     let mut overlay = Overlay {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -77,15 +79,13 @@ pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
         viewport,
         logical_size: None,
         scale: Scale::default(),
-        viewer: Viewer::new(
-            [image.width(), image.height()],
-            config.zoom,
-            config.flashlight,
-        ),
-        renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
+        viewer: Viewer::new(image, config.zoom, config.flashlight),
+        picker: config.picker,
+        renderer,
         key_bindings: config.keys,
         keyboard: None,
         pointer: None,
+        enter_serial: 0,
         cursor_shapes,
         mouse_focus: MouseFocus::bind(&globals, &qh)?,
         result: Ok(()),
@@ -112,10 +112,13 @@ pub struct Overlay {
     logical_size: Option<(u32, u32)>,
     scale: Scale,
     viewer: Viewer,
+    picker: PickerConfig,
     renderer: Renderer,
     key_bindings: KeyBindings,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
+    /// Identifies the mouse entering the overlay, needed to change the cursor.
+    enter_serial: u32,
     cursor_shapes: CursorShapeManager,
     mouse_focus: MouseFocus,
     result: Result<()>,
@@ -186,6 +189,18 @@ impl Overlay {
                 self.viewer.toggle_flashlight();
                 self.request_redraw(qh);
             }
+            Action::TogglePicker => {
+                self.viewer.toggle_picker();
+                self.update_cursor(qh);
+                self.request_redraw(qh);
+            }
+        }
+    }
+
+    fn copy(&mut self, color: &str) {
+        match clipboard::copy(&self.picker.copy_command, color) {
+            Ok(()) => self.exit |= self.picker.close_after_copy,
+            Err(error) => self.fail(error.context(format!("could not copy {color}"))),
         }
     }
 

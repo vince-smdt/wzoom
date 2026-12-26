@@ -16,6 +16,7 @@ use crate::keys::KeyBindings;
 pub struct Config {
     pub zoom: ZoomConfig,
     pub flashlight: FlashlightConfig,
+    pub picker: PickerConfig,
     pub keys: KeyBindings,
 }
 
@@ -113,6 +114,34 @@ impl FlashlightConfig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PickerConfig {
+    /// Program and arguments that receive the color on stdin.
+    pub copy_command: Vec<String>,
+    /// Whether to quit after copying a color.
+    pub close_after_copy: bool,
+}
+
+impl Default for PickerConfig {
+    fn default() -> Self {
+        Self {
+            copy_command: vec!["wl-copy".to_string()],
+            close_after_copy: false,
+        }
+    }
+}
+
+impl PickerConfig {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.copy_command.is_empty(),
+            "picker.copy_command must name a program"
+        );
+        Ok(())
+    }
+}
+
 /// Reads the config file. Settings that are missing, or the whole file, get their defaults.
 pub fn load() -> Result<Config> {
     load_from(&path()?)
@@ -140,6 +169,7 @@ fn parse(text: &str) -> Result<Config> {
 
     config.zoom.validate()?;
     config.flashlight.validate()?;
+    config.picker.validate()?;
     config.keys.validate()?;
     Ok(config)
 }
@@ -182,6 +212,8 @@ mod tests {
             "[flashlight]\nsmoothing_ms = 0",
             "[flashlight]\ndarkness = 0",
             "[flashlight]\ndarkness = 1",
+            "[picker]\ncopy_command = [\"tee\", \"/tmp/color\"]",
+            "[picker]\nclose_after_copy = true",
             "[keys]\nquit = [\"x\"]",
             "[keys]\nflashlight = []",
         ] {
@@ -218,6 +250,17 @@ mod tests {
             ("flashlight", "darkness = -0.01", darkness),
             ("flashlight", "darkness = 1.01", darkness),
             ("flashlight", "darkness = nan", darkness),
+            (
+                "picker",
+                "copy_command = []",
+                "picker.copy_command must name a program",
+            ),
+            (
+                "picker",
+                "copy_command = \"wl-copy\"",
+                "expected a sequence",
+            ),
+            ("picker", "close_after_copy = 1", "expected a boolean"),
         ] {
             assert_rejected(&format!("[{section}]\n{setting}"), expected);
         }

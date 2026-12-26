@@ -86,6 +86,25 @@ impl View {
         self.keep_on_screen();
     }
 
+    /// Screen pixels per image pixel.
+    pub fn zoom(&self) -> f64 {
+        self.zoom.value()
+    }
+
+    /// The image pixel at `position`, or `None` outside the image.
+    pub fn pixel_at(&self, position: [f64; 2]) -> Option<[u32; 2]> {
+        let pixel = [0, 1].map(|axis| (position[axis] - self.top_left[axis]) / self.zoom.value());
+        let inside = [0, 1]
+            .iter()
+            .all(|&axis| (0.0..self.image[axis]).contains(&pixel[axis]));
+        inside.then(|| pixel.map(|position| position as u32))
+    }
+
+    /// The screen position of the center of an image pixel.
+    pub fn pixel_center(&self, pixel: [u32; 2]) -> [f64; 2] {
+        [0, 1].map(|axis| self.top_left[axis] + (f64::from(pixel[axis]) + 0.5) * self.zoom.value())
+    }
+
     pub fn image_rect(&self) -> ImageRect {
         ImageRect {
             top_left: [0, 1].map(|axis| (self.top_left[axis] / self.screen[axis]) as f32),
@@ -261,5 +280,28 @@ mod tests {
         view.advance(Duration::from_secs(10));
 
         assert_close(image_position(&view, [1050.0, 540.0]), grabbed);
+    }
+
+    #[test]
+    fn pixel_at_finds_the_pixel_under_the_mouse() {
+        let mut view = view([1920, 1080]);
+        assert_eq!(view.pixel_at([960.0, 540.0]), Some([0, 0]));
+        assert_eq!(view.pixel_at([2879.9, 1619.9]), Some([1919, 1079]));
+        assert_eq!(view.pixel_at([959.9, 540.0]), None);
+        assert_eq!(view.pixel_at([2880.0, 540.0]), None);
+
+        view = self::view(SCREEN);
+        zoom_fully(&mut view, [961.5, 541.5], 10.0);
+        assert_eq!(view.pixel_at([961.5, 541.5]), Some([961, 541]));
+    }
+
+    #[test]
+    fn pixel_center_is_inside_the_pixel() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, CENTER, 10.0);
+
+        let center = view.pixel_center([1900, 1070]);
+
+        assert_eq!(view.pixel_at(center), Some([1900, 1070]));
     }
 }

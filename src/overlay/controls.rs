@@ -98,15 +98,14 @@ impl PointerHandler for Overlay {
         &mut self,
         _: &Connection,
         qh: &QueueHandle<Self>,
-        pointer: &WlPointer,
+        _: &WlPointer,
         events: &[PointerEvent],
     ) {
         for event in events {
             match &event.kind {
                 PointerEventKind::Enter { serial } => {
-                    let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
-                    shape_device.set_shape(*serial, Shape::Default);
-                    shape_device.destroy();
+                    self.enter_serial = *serial;
+                    self.update_cursor(qh);
                     self.mouse_moved(event, qh);
                 }
                 PointerEventKind::Axis { vertical, .. } => {
@@ -115,11 +114,15 @@ impl PointerHandler for Overlay {
                 }
                 PointerEventKind::Press {
                     button: BTN_LEFT, ..
-                } => self.viewer.set_dragging(true),
+                } => self.viewer.button_pressed(),
                 PointerEventKind::Release {
                     button: BTN_LEFT, ..
+                } => {
+                    if let Some(color) = self.viewer.button_released() {
+                        self.copy(&color);
+                    }
                 }
-                | PointerEventKind::Leave { .. } => self.viewer.set_dragging(false),
+                PointerEventKind::Leave { .. } => self.viewer.mouse_left(),
                 PointerEventKind::Motion { .. } => self.mouse_moved(event, qh),
                 _ => {}
             }
@@ -128,6 +131,20 @@ impl PointerHandler for Overlay {
 }
 
 impl Overlay {
+    /// Shows the normal cursor, or hides it while the picker draws its crosshair.
+    pub(super) fn update_cursor(&self, qh: &QueueHandle<Self>) {
+        let Some(pointer) = &self.pointer else {
+            return;
+        };
+        if self.viewer.picker_is_on() {
+            pointer.set_cursor(self.enter_serial, None, 0, 0);
+        } else {
+            let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
+            shape_device.set_shape(self.enter_serial, Shape::Default);
+            shape_device.destroy();
+        }
+    }
+
     fn mouse_moved(&mut self, event: &PointerEvent, qh: &QueueHandle<Self>) {
         let position = self.scale.position_to_physical(event.position);
         if self.viewer.mouse_moved(position) {

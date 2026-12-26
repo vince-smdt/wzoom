@@ -11,7 +11,12 @@ step = 1.25        # radius factor per scroll step with Ctrl held
 smoothing_ms = 40  # duration of the resize animation
 darkness = 0.8     # darkness ratio outside the circle, from 0 to 1
 
+[picker]
+copy_command = ["wl-copy"]  # program that receives the color on stdin
+close_after_copy = false    # quit after copying a color
+
 # Key names are the same as for bindsym in Sway.
 [keys]
 quit = ["Escape", "q"]
 flashlight = ["f"]  # turn the flashlight on or off
+picker = ["p"]      # turn the color picker on or off
