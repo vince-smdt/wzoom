@@ -2,6 +2,7 @@
 //! handles its events until the user quits.
 
 use anyhow::{Context, Result};
+use image::RgbaImage;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_dispatch2, delegate_registry,
@@ -34,8 +35,8 @@ use crate::renderer::Renderer;
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
 
-/// Shows the overlay and blocks until Esc or q is pressed, or the compositor closes it.
-pub fn run() -> Result<()> {
+/// Shows `image` in the overlay and blocks until Esc or q is pressed, or the compositor closes it.
+pub fn run(image: &RgbaImage) -> Result<()> {
     let connection = Connection::connect_to_env().context("could not connect to Wayland")?;
     let (globals, mut events) =
         registry_queue_init(&connection).context("could not list Wayland globals")?;
@@ -58,7 +59,7 @@ pub fn run() -> Result<()> {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
-        renderer: Renderer::new(&connection, layer.wl_surface())?,
+        renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
         keyboard: None,
         result: Ok(()),
         exit: false,

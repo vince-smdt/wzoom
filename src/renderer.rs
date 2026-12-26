@@ -1,10 +1,11 @@
-//! Draws on a Wayland surface with OpenGL ES 3, using EGL to connect the two.
+//! Draws an image on a Wayland surface with OpenGL ES 3, using EGL to connect the two.
 
 use std::ffi::c_void;
 use std::ptr;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use glow::HasContext;
+use image::RgbaImage;
 use khronos_egl as egl;
 use smithay_client_toolkit::reexports::client::{
     Connection, Proxy, protocol::wl_surface::WlSurface,
@@ -31,6 +32,7 @@ const CONTEXT_ATTRIBUTES: [egl::Int; 3] = [egl::CONTEXT_MAJOR_VERSION, 3, egl::N
 const SIZE_UNTIL_RESIZED: (i32, i32) = (1, 1);
 const BACKGROUND_GRAY: f32 = 32.0 / 255.0;
 const OPAQUE: f32 = 1.0;
+const IMAGE_CORNERS: i32 = 4;
 
 pub struct Renderer {
     egl: Egl,
@@ -42,10 +44,11 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// Creates an OpenGL context that draws on `wl_surface`, and makes it current on this thread.
+    /// Creates an OpenGL context for `wl_surface`, makes it current on this thread, and uploads
+    /// `image` to the GPU.
     ///
     /// The renderer must be dropped before `wl_surface` is destroyed.
-    pub fn new(connection: &Connection, wl_surface: &WlSurface) -> Result<Self> {
+    pub fn new(connection: &Connection, wl_surface: &WlSurface, image: &RgbaImage) -> Result<Self> {
         let egl = Egl::new(egl::Static);
         let wl_display = connection.backend().display_ptr().cast::<c_void>();
         // SAFETY: `wl_display` comes from an open connection.
@@ -84,6 +87,9 @@ impl Renderer {
             })
         };
 
+        upload_image(&gl, image)?;
+        activate_program(&gl)?;
+
         Ok(Self {
             egl,
             display,
@@ -101,13 +107,14 @@ impl Renderer {
         unsafe { self.gl.viewport(0, 0, width, height) };
     }
 
-    /// Fills the surface with the background color and presents it.
+    /// Draws the image over the background color and presents the frame.
     pub fn draw(&self) -> Result<()> {
         // SAFETY: the OpenGL context is current.
         unsafe {
             self.gl
                 .clear_color(BACKGROUND_GRAY, BACKGROUND_GRAY, BACKGROUND_GRAY, OPAQUE);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, IMAGE_CORNERS);
         }
         self.egl
             .swap_buffers(self.display, self.surface)
@@ -122,4 +129,69 @@ impl Drop for Renderer {
         let _ = self.egl.destroy_context(self.display, self.context);
         let _ = self.egl.terminate(self.display);
     }
+}
+
+/// Copies `image` into a new texture and binds it for drawing.
+fn upload_image(gl: &glow::Context, image: &RgbaImage) -> Result<()> {
+    let (width, height) = (
+        i32::try_from(image.width())?,
+        i32::try_from(image.height())?,
+    );
+    // SAFETY: the OpenGL context is current, and `image` holds width x height RGBA pixels.
+    unsafe {
+        let texture = gl.create_texture().map_err(|error| anyhow!(error))?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            width,
+            height,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(image.as_raw())),
+        );
+        for (parameter, value) in [
+            (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
+        }
+    }
+    Ok(())
+}
+
+/// Compiles the image shaders, links them into a program, and uses it for drawing.
+fn activate_program(gl: &glow::Context) -> Result<()> {
+    // SAFETY: the OpenGL context is current.
+    unsafe {
+        let program = gl.create_program().map_err(|error| anyhow!(error))?;
+        for (kind, source) in [
+            (glow::VERTEX_SHADER, include_str!("shaders/image.vert")),
+            (glow::FRAGMENT_SHADER, include_str!("shaders/image.frag")),
+        ] {
+            let shader = gl.create_shader(kind).map_err(|error| anyhow!(error))?;
+            gl.shader_source(shader, source);
+            gl.compile_shader(shader);
+            if !gl.get_shader_compile_status(shader) {
+                bail!(
+                    "could not compile a shader: {}",
+                    gl.get_shader_info_log(shader)
+                );
+            }
+            gl.attach_shader(program, shader);
+        }
+        gl.link_program(program);
+        if !gl.get_program_link_status(program) {
+            bail!(
+                "could not link the shaders: {}",
+                gl.get_program_info_log(program)
+            );
+        }
+        gl.use_program(Some(program));
+    }
+    Ok(())
 }
