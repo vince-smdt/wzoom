@@ -8,10 +8,13 @@ use std::{env, fs, io};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use crate::keys::KeyBindings;
+
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub zoom: ZoomConfig,
+    pub keys: KeyBindings,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -75,6 +78,10 @@ fn parse(text: &str) -> Result<Config> {
         max.is_finite() && max >= 1.0,
         "zoom.max must be at least 1, but is {max}"
     );
+    ensure!(
+        !config.keys.quit.is_empty(),
+        "keys.quit must have at least one key"
+    );
     Ok(config)
 }
 
@@ -112,6 +119,8 @@ mod tests {
             ("[zoom]\nmax = 0.5", "zoom.max must be at least 1"),
             ("[zoom]\nsmoothing_ms = -5", "smoothing_ms"),
             ("[zoom]\nspeed = 2", "unknown field `speed`"),
+            ("[keys]\nquit = []", "keys.quit must have at least one key"),
+            ("[keys]\nquit = [\"Esc\"]", "unknown key `Esc`"),
             ("[zom]\nstep = 2", "unknown field `zom`"),
         ] {
             let error = parse(text).unwrap_err().to_string();

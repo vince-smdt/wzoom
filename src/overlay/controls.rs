@@ -32,8 +32,8 @@ impl KeyboardHandler for Overlay {
         _: u32,
         event: KeyEvent,
     ) {
-        if matches!(event.keysym, Keysym::Escape | Keysym::q) {
-            self.exit = true;
+        if let Some(action) = self.key_bindings.action(event.keysym) {
+            self.perform(action);
         }
     }
 

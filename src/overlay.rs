@@ -36,6 +36,7 @@ use smithay_client_toolkit::{
 };
 
 use crate::config::Config;
+use crate::keys::{Action, KeyBindings};
 use crate::mouse_focus::MouseFocus;
 use crate::renderer::Renderer;
 use crate::scaling::{self, Scale};
@@ -44,7 +45,7 @@ use crate::view::View;
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
 
-/// Shows `image` in the overlay and blocks until Esc or q is pressed, or the compositor closes it.
+/// Shows `image` in the overlay and blocks until the user quits, or the compositor closes it.
 pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
     let connection = Connection::connect_to_env().context("could not connect to Wayland")?;
     let (globals, mut events) =
@@ -78,6 +79,7 @@ pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
         scale: Scale::default(),
         view: View::new([image.width(), image.height()], config.zoom),
         renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
+        key_bindings: config.keys,
         keyboard: None,
         pointer: None,
         drag_position: None,
@@ -108,6 +110,7 @@ pub struct Overlay {
     scale: Scale,
     view: View,
     renderer: Renderer,
+    key_bindings: KeyBindings,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
     /// The last mouse position while the left button is held.
@@ -173,6 +176,12 @@ impl Overlay {
             self.view.advance(now - previous);
         }
         self.previous_frame = self.view.is_moving().then_some(now);
+    }
+
+    fn perform(&mut self, action: Action) {
+        match action {
+            Action::Quit => self.exit = true,
+        }
     }
 
     /// Stops the event loop and makes `run` return `error`.

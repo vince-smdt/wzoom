@@ -12,3 +12,4 @@ serde = { version = "1.0.230", features = ["derive"] }
 smithay-client-toolkit = { version = "0.21.1", features = ["system", "xkbcommon"], default-features = false }
 toml = "1.2.3"
 wayland-egl = "0.32.11"
+xkbcommon = { version = "0.8", default-features = false }

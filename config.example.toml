@@ -4,3 +4,7 @@
 step = 1.25        # zoom factor per scroll step
 smoothing_ms = 40  # duration of the zoom animation
 max = 64.0         # maximum zoom factor
+
+# Key names are the same as for bindsym in Sway.
+[keys]
+quit = ["Escape", "q"]

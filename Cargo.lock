@@ -822,6 +822,7 @@ dependencies = [
  "smithay-client-toolkit",
  "toml",
  "wayland-egl",
+ "xkbcommon",
 ]
 
 [[package]]

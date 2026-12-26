@@ -1,5 +1,6 @@
 mod config;
 mod input;
+mod keys;
 mod mouse_focus;
 mod overlay;
 mod renderer;
