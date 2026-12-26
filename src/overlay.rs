@@ -80,6 +80,7 @@ pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
         renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
         keyboard: None,
         pointer: None,
+        drag_position: None,
         cursor_shapes,
         mouse_focus: MouseFocus::bind(&globals, &qh)?,
         result: Ok(()),
@@ -109,6 +110,8 @@ pub struct Overlay {
     renderer: Renderer,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
+    /// The last mouse position while the left button is held.
+    drag_position: Option<[f64; 2]>,
     cursor_shapes: CursorShapeManager,
     mouse_focus: MouseFocus,
     result: Result<()>,

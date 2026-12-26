@@ -60,6 +60,15 @@ impl View {
             .clamp(self.min_zoom(), self.config.max);
     }
 
+    /// Moves the image by `distance`, stopping at its edges.
+    pub fn pan(&mut self, distance: [f64; 2]) {
+        for axis in [0, 1] {
+            self.top_left[axis] += distance[axis];
+            self.zoom_center[axis] += distance[axis];
+        }
+        self.keep_on_screen();
+    }
+
     pub fn is_moving(&self) -> bool {
         self.zoom != self.target_zoom
     }
@@ -265,5 +274,53 @@ mod tests {
 
         assert_eq!(view.zoom, 4.0);
         assert!(!view.is_moving());
+    }
+
+    #[test]
+    fn pan_moves_the_image_with_the_mouse() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, CENTER, 5.0);
+        let grabbed = image_position(&view, [1000.0, 500.0]);
+
+        view.pan([300.0, -200.0]);
+
+        assert_close(image_position(&view, [1300.0, 300.0]), grabbed);
+    }
+
+    #[test]
+    fn pan_stops_at_the_edges() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, CENTER, 5.0);
+
+        view.pan([1e6, 1e6]);
+        assert_close(image_position(&view, [0.0, 0.0]), [0.0, 0.0]);
+
+        view.pan([-1e6, -1e6]);
+        assert_close(image_position(&view, [3840.0, 2160.0]), [3840.0, 2160.0]);
+    }
+
+    #[test]
+    fn pan_does_not_move_an_image_that_fits() {
+        let mut view = view([1920, 1080]);
+        let before = view.image_rect();
+
+        view.pan([300.0, 200.0]);
+
+        assert_eq!(view.image_rect(), before);
+    }
+
+    #[test]
+    fn pan_while_zooming_keeps_the_point_under_the_mouse() {
+        let mut view = view(SCREEN);
+        zoom_fully(&mut view, CENTER, 5.0);
+        let start = [1000.0, 500.0];
+        let grabbed = image_position(&view, start);
+
+        view.zoom_at(start, 3.0);
+        view.advance(Duration::from_millis(16));
+        view.pan([50.0, 40.0]);
+        view.advance(Duration::from_secs(10));
+
+        assert_close(image_position(&view, [1050.0, 540.0]), grabbed);
     }
 }

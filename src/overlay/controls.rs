@@ -14,7 +14,7 @@ use smithay_client_toolkit::{
     seat::{
         Capability, SeatHandler, SeatState,
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
-        pointer::{AxisScroll, PointerEvent, PointerEventKind, PointerHandler},
+        pointer::{AxisScroll, BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler},
     },
 };
 
@@ -101,6 +101,7 @@ impl PointerHandler for Overlay {
         events: &[PointerEvent],
     ) {
         for event in events {
+            let cursor = self.scale.position_to_physical(event.position);
             match &event.kind {
                 PointerEventKind::Enter { serial } => {
                     let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
@@ -108,10 +109,24 @@ impl PointerHandler for Overlay {
                     shape_device.destroy();
                 }
                 PointerEventKind::Axis { vertical, .. } => {
-                    let cursor = self.scale.position_to_physical(event.position);
                     self.view.zoom_at(cursor, -scroll_steps_down(vertical));
                     self.request_redraw(qh);
                 }
+                PointerEventKind::Press {
+                    button: BTN_LEFT, ..
+                } => self.drag_position = Some(cursor),
+                PointerEventKind::Motion { .. } => {
+                    if let Some(previous) = &mut self.drag_position {
+                        let distance = [0, 1].map(|axis| cursor[axis] - previous[axis]);
+                        *previous = cursor;
+                        self.view.pan(distance);
+                        self.request_redraw(qh);
+                    }
+                }
+                PointerEventKind::Release {
+                    button: BTN_LEFT, ..
+                }
+                | PointerEventKind::Leave { .. } => self.drag_position = None,
                 _ => {}
             }
         }
