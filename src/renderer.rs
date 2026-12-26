@@ -33,9 +33,22 @@ const CONFIG_ATTRIBUTES: [egl::Int; 11] = [
 const CONTEXT_ATTRIBUTES: [egl::Int; 3] = [egl::CONTEXT_MAJOR_VERSION, 3, egl::NONE];
 const SWAP_WITHOUT_WAITING: egl::Int = 0;
 const SIZE_UNTIL_RESIZED: (i32, i32) = (1, 1);
-const BACKGROUND_GRAY: f32 = 32.0 / 255.0;
-const OPAQUE: f32 = 1.0;
-const IMAGE_CORNERS: i32 = 4;
+const SCREEN_CORNERS: i32 = 4;
+
+/// Everything shown in one frame.
+pub struct Scene {
+    pub image: ImageRect,
+    pub flashlight: Option<Spotlight>,
+}
+
+/// A bright circle, in physical pixels, with the area around it darkened.
+#[derive(Default)]
+pub struct Spotlight {
+    pub center: [f32; 2],
+    pub radius: f32,
+    /// Darkness ratio outside the circle, from 0 to 1.
+    pub darkness: f32,
+}
 
 pub struct Renderer {
     egl: Egl,
@@ -44,8 +57,35 @@ pub struct Renderer {
     surface: egl::Surface,
     window: WlEglSurface,
     gl: glow::Context,
+    uniforms: Uniforms,
+}
+
+/// The shader inputs that change between frames.
+struct Uniforms {
     image_top_left: glow::UniformLocation,
     image_size: glow::UniformLocation,
+    screen_size: glow::UniformLocation,
+    flashlight_center: glow::UniformLocation,
+    flashlight_radius: glow::UniformLocation,
+    flashlight_darkness: glow::UniformLocation,
+}
+
+impl Uniforms {
+    fn find(gl: &glow::Context, program: glow::Program) -> Result<Self> {
+        // SAFETY: the OpenGL context is current, and `program` belongs to it.
+        let find = |name| unsafe {
+            gl.get_uniform_location(program, name)
+                .with_context(|| format!("the shaders have no uniform {name}"))
+        };
+        Ok(Self {
+            image_top_left: find("image_top_left")?,
+            image_size: find("image_size")?,
+            screen_size: find("screen_size")?,
+            flashlight_center: find("flashlight_center")?,
+            flashlight_radius: find("flashlight_radius")?,
+            flashlight_darkness: find("flashlight_darkness")?,
+        })
+    }
 }
 
 impl Renderer {
@@ -96,13 +136,7 @@ impl Renderer {
 
         upload_image(&gl, image)?;
         let program = activate_program(&gl)?;
-        // SAFETY: the OpenGL context is current, and `program` belongs to it.
-        let uniform = |name| unsafe {
-            gl.get_uniform_location(program, name)
-                .with_context(|| format!("the shaders have no uniform {name}"))
-        };
-        let image_top_left = uniform("image_top_left")?;
-        let image_size = uniform("image_size")?;
+        let uniforms = Uniforms::find(&gl, program)?;
 
         Ok(Self {
             egl,
@@ -111,8 +145,7 @@ impl Renderer {
             surface,
             window,
             gl,
-            image_top_left,
-            image_size,
+            uniforms,
         })
     }
 
@@ -120,22 +153,36 @@ impl Renderer {
     pub fn resize(&self, width: i32, height: i32) {
         self.window.resize(width, height, 0, 0);
         // SAFETY: the OpenGL context is current.
-        unsafe { self.gl.viewport(0, 0, width, height) };
+        unsafe {
+            self.gl.viewport(0, 0, width, height);
+            self.gl.uniform_2_f32(
+                Some(&self.uniforms.screen_size),
+                width as f32,
+                height as f32,
+            );
+        }
     }
 
-    /// Draws the image at `rect` over the background color and presents the frame.
-    pub fn draw(&self, rect: ImageRect) -> Result<()> {
+    /// Draws the scene and presents the frame.
+    pub fn draw(&self, scene: Scene) -> Result<()> {
+        let flashlight = scene.flashlight.unwrap_or_default();
+        let (gl, uniforms) = (&self.gl, &self.uniforms);
+        let set_pair = |location, [x, y]: [f32; 2]| {
+            // SAFETY: the OpenGL context is current.
+            unsafe { gl.uniform_2_f32(Some(location), x, y) };
+        };
+        let set_number = |location, value| {
+            // SAFETY: the OpenGL context is current.
+            unsafe { gl.uniform_1_f32(Some(location), value) };
+        };
+        set_pair(&uniforms.image_top_left, scene.image.top_left);
+        set_pair(&uniforms.image_size, scene.image.size);
+        set_pair(&uniforms.flashlight_center, flashlight.center);
+        set_number(&uniforms.flashlight_radius, flashlight.radius);
+        set_number(&uniforms.flashlight_darkness, flashlight.darkness);
+
         // SAFETY: the OpenGL context is current.
-        unsafe {
-            self.gl
-                .clear_color(BACKGROUND_GRAY, BACKGROUND_GRAY, BACKGROUND_GRAY, OPAQUE);
-            self.gl.clear(glow::COLOR_BUFFER_BIT);
-            let [x, y] = rect.top_left;
-            self.gl.uniform_2_f32(Some(&self.image_top_left), x, y);
-            let [width, height] = rect.size;
-            self.gl.uniform_2_f32(Some(&self.image_size), width, height);
-            self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, IMAGE_CORNERS);
-        }
+        unsafe { gl.draw_arrays(glow::TRIANGLE_STRIP, 0, SCREEN_CORNERS) };
         self.egl
             .swap_buffers(self.display, self.surface)
             .context("could not present the frame")
@@ -184,14 +231,14 @@ fn upload_image(gl: &glow::Context, image: &RgbaImage) -> Result<()> {
     Ok(())
 }
 
-/// Compiles the image shaders, links them into a program, and uses it for drawing.
+/// Compiles the shaders, links them into a program, and uses it for drawing.
 fn activate_program(gl: &glow::Context) -> Result<glow::Program> {
     // SAFETY: the OpenGL context is current.
     unsafe {
         let program = gl.create_program().map_err(|error| anyhow!(error))?;
         for (kind, source) in [
-            (glow::VERTEX_SHADER, include_str!("shaders/image.vert")),
-            (glow::FRAGMENT_SHADER, include_str!("shaders/image.frag")),
+            (glow::VERTEX_SHADER, include_str!("shaders/screen.vert")),
+            (glow::FRAGMENT_SHADER, include_str!("shaders/screen.frag")),
         ] {
             let shader = gl.create_shader(kind).map_err(|error| anyhow!(error))?;
             gl.shader_source(shader, source);

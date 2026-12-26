@@ -32,8 +32,12 @@ impl Default for Scale {
 impl Scale {
     /// Converts a logical position to physical pixels.
     pub fn position_to_physical(self, logical: (f64, f64)) -> [f64; 2] {
-        let scale = f64::from(self.0) / f64::from(UNITS_PER_SCALE_1);
-        [logical.0 * scale, logical.1 * scale]
+        [logical.0 * self.factor(), logical.1 * self.factor()]
+    }
+
+    /// Physical pixels per logical pixel.
+    pub fn factor(self) -> f64 {
+        f64::from(self.0) / f64::from(UNITS_PER_SCALE_1)
     }
 
     /// Converts a logical length to physical pixels, rounding half up.

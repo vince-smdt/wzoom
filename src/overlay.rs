@@ -36,9 +36,10 @@ use smithay_client_toolkit::{
 };
 
 use crate::config::Config;
+use crate::flashlight::Flashlight;
 use crate::keys::{Action, KeyBindings};
 use crate::mouse_focus::MouseFocus;
-use crate::renderer::Renderer;
+use crate::renderer::{Renderer, Scene};
 use crate::scaling::{self, Scale};
 use crate::view::View;
 
@@ -78,11 +79,13 @@ pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
         logical_size: None,
         scale: Scale::default(),
         view: View::new([image.width(), image.height()], config.zoom),
+        flashlight: Flashlight::new(config.flashlight),
         renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
         key_bindings: config.keys,
         keyboard: None,
         pointer: None,
-        drag_position: None,
+        mouse_position: None,
+        dragging: false,
         cursor_shapes,
         mouse_focus: MouseFocus::bind(&globals, &qh)?,
         result: Ok(()),
@@ -109,12 +112,14 @@ pub struct Overlay {
     logical_size: Option<(u32, u32)>,
     scale: Scale,
     view: View,
+    flashlight: Flashlight,
     renderer: Renderer,
     key_bindings: KeyBindings,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
-    /// The last mouse position while the left button is held.
-    drag_position: Option<[f64; 2]>,
+    /// In physical pixels. Set once the mouse is over the overlay.
+    mouse_position: Option<[f64; 2]>,
+    dragging: bool,
     cursor_shapes: CursorShapeManager,
     mouse_focus: MouseFocus,
     result: Result<()>,
@@ -166,7 +171,12 @@ impl Overlay {
             .frame(qh, FrameCallbackData(self.surface.clone()));
         self.frame_requested = true;
         self.redraw_needed = false;
-        self.renderer.draw(self.view.image_rect())
+        self.renderer.draw(Scene {
+            image: self.view.image_rect(),
+            flashlight: self
+                .mouse_position
+                .and_then(|center| self.flashlight.spotlight(center, self.scale)),
+        })
     }
 
     /// Moves the view by the time passed since the previous frame.
@@ -178,9 +188,13 @@ impl Overlay {
         self.previous_frame = self.view.is_moving().then_some(now);
     }
 
-    fn perform(&mut self, action: Action) {
+    fn perform(&mut self, action: Action, qh: &QueueHandle<Self>) {
         match action {
             Action::Quit => self.exit = true,
+            Action::ToggleFlashlight => {
+                self.flashlight.toggle();
+                self.request_redraw(qh);
+            }
         }
     }
 

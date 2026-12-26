@@ -5,6 +5,11 @@ step = 1.25        # zoom factor per scroll step
 smoothing_ms = 40  # duration of the zoom animation
 max = 64.0         # maximum zoom factor
 
+[flashlight]
+radius = 150    # radius of the bright circle in pixels
+darkness = 0.8  # darkness ratio outside the circle, from 0 to 1
+
 # Key names are the same as for bindsym in Sway.
 [keys]
 quit = ["Escape", "q"]
+flashlight = ["f"]  # turn the flashlight on or off

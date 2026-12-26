@@ -27,13 +27,13 @@ impl KeyboardHandler for Overlay {
     fn press_key(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _: &WlKeyboard,
         _: u32,
         event: KeyEvent,
     ) {
         if let Some(action) = self.key_bindings.action(event.keysym) {
-            self.perform(action);
+            self.perform(action, qh);
         }
     }
 
@@ -107,6 +107,7 @@ impl PointerHandler for Overlay {
                     let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
                     shape_device.set_shape(*serial, Shape::Default);
                     shape_device.destroy();
+                    self.mouse_moved(cursor, qh);
                 }
                 PointerEventKind::Axis { vertical, .. } => {
                     self.view.zoom_at(cursor, -scroll_steps_down(vertical));
@@ -114,21 +115,30 @@ impl PointerHandler for Overlay {
                 }
                 PointerEventKind::Press {
                     button: BTN_LEFT, ..
-                } => self.drag_position = Some(cursor),
-                PointerEventKind::Motion { .. } => {
-                    if let Some(previous) = &mut self.drag_position {
-                        let distance = [0, 1].map(|axis| cursor[axis] - previous[axis]);
-                        *previous = cursor;
-                        self.view.pan(distance);
-                        self.request_redraw(qh);
-                    }
-                }
+                } => self.dragging = true,
                 PointerEventKind::Release {
                     button: BTN_LEFT, ..
                 }
-                | PointerEventKind::Leave { .. } => self.drag_position = None,
+                | PointerEventKind::Leave { .. } => self.dragging = false,
+                PointerEventKind::Motion { .. } => self.mouse_moved(cursor, qh),
                 _ => {}
             }
+        }
+    }
+}
+
+impl Overlay {
+    /// Stores the mouse position, and moves the image if it is being dragged.
+    fn mouse_moved(&mut self, cursor: [f64; 2], qh: &QueueHandle<Self>) {
+        let previous = self.mouse_position.replace(cursor);
+        if self.dragging
+            && let Some(previous) = previous
+        {
+            self.view
+                .pan([0, 1].map(|axis| cursor[axis] - previous[axis]));
+        }
+        if self.dragging || self.flashlight.is_on() {
+            self.request_redraw(qh);
         }
     }
 }

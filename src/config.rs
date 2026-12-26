@@ -14,6 +14,7 @@ use crate::keys::KeyBindings;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub zoom: ZoomConfig,
+    pub flashlight: FlashlightConfig,
     pub keys: KeyBindings,
 }
 
@@ -41,6 +42,24 @@ impl Default for ZoomConfig {
 impl ZoomConfig {
     pub fn smoothing(&self) -> Duration {
         Duration::from_millis(self.smoothing_ms.into())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FlashlightConfig {
+    /// Radius of the bright circle in logical pixels.
+    pub radius: f64,
+    /// Darkness ratio outside the circle, from 0 to 1.
+    pub darkness: f64,
+}
+
+impl Default for FlashlightConfig {
+    fn default() -> Self {
+        Self {
+            radius: 150.0,
+            darkness: 0.8,
+        }
     }
 }
 
@@ -78,10 +97,16 @@ fn parse(text: &str) -> Result<Config> {
         max.is_finite() && max >= 1.0,
         "zoom.max must be at least 1, but is {max}"
     );
+    let FlashlightConfig { radius, darkness } = config.flashlight;
     ensure!(
-        !config.keys.quit.is_empty(),
-        "keys.quit must have at least one key"
+        radius.is_finite() && radius > 0.0,
+        "flashlight.radius must be greater than 0, but is {radius}"
     );
+    ensure!(
+        (0.0..=1.0).contains(&darkness),
+        "flashlight.darkness must be between 0 and 1, but is {darkness}"
+    );
+    config.keys.validate()?;
     Ok(config)
 }
 
@@ -119,6 +144,18 @@ mod tests {
             ("[zoom]\nmax = 0.5", "zoom.max must be at least 1"),
             ("[zoom]\nsmoothing_ms = -5", "smoothing_ms"),
             ("[zoom]\nspeed = 2", "unknown field `speed`"),
+            (
+                "[flashlight]\nradius = 0",
+                "flashlight.radius must be greater",
+            ),
+            (
+                "[flashlight]\ndarkness = 80",
+                "flashlight.darkness must be between",
+            ),
+            (
+                "[keys]\nflashlight = [\"q\"]",
+                "key `q` is used more than once",
+            ),
             ("[keys]\nquit = []", "keys.quit must have at least one key"),
             ("[keys]\nquit = [\"Esc\"]", "unknown key `Esc`"),
             ("[zom]\nstep = 2", "unknown field `zom`"),
