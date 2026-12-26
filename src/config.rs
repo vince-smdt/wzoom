@@ -8,6 +8,7 @@ use std::{env, fs, io};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use crate::flashlight::RADIUS_LIMITS;
 use crate::keys::KeyBindings;
 
 #[derive(Debug, Default, PartialEq, Deserialize)]
@@ -116,8 +117,10 @@ fn parse(text: &str) -> Result<Config> {
         ..
     } = config.flashlight;
     ensure!(
-        radius.is_finite() && radius > 0.0,
-        "flashlight.radius must be greater than 0, but is {radius}"
+        RADIUS_LIMITS.contains(&radius),
+        "flashlight.radius must be between {} and {}, but is {radius}",
+        RADIUS_LIMITS.start(),
+        RADIUS_LIMITS.end()
     );
     ensure!(
         step.is_finite() && step > 1.0,
@@ -158,35 +161,79 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_settings() {
-        for (text, expected) in [
-            ("[zoom]\nstep = 1", "zoom.step must be greater than 1"),
-            ("[zoom]\nstep = nan", "zoom.step must be greater than 1"),
-            ("[zoom]\nmax = 0.5", "zoom.max must be at least 1"),
-            ("[zoom]\nsmoothing_ms = -5", "smoothing_ms"),
-            ("[zoom]\nspeed = 2", "unknown field `speed`"),
-            (
-                "[flashlight]\nradius = 0",
-                "flashlight.radius must be greater",
-            ),
-            (
-                "[flashlight]\nstep = 1",
-                "flashlight.step must be greater than 1",
-            ),
-            (
-                "[flashlight]\ndarkness = 80",
-                "flashlight.darkness must be between",
-            ),
-            (
-                "[keys]\nflashlight = [\"q\"]",
-                "key `q` is used more than once",
-            ),
-            ("[keys]\nquit = []", "keys.quit must have at least one key"),
-            ("[keys]\nquit = [\"Esc\"]", "unknown key `Esc`"),
-            ("[zom]\nstep = 2", "unknown field `zom`"),
+    fn accepts_values_at_the_limits() {
+        for text in [
+            "[zoom]\nstep = 1.01",
+            "[zoom]\nmax = 1",
+            "[zoom]\nsmoothing_ms = 0",
+            "[flashlight]\nradius = 10",
+            "[flashlight]\nradius = 3000",
+            "[flashlight]\nstep = 1.01",
+            "[flashlight]\nsmoothing_ms = 0",
+            "[flashlight]\ndarkness = 0",
+            "[flashlight]\ndarkness = 1",
+            "[keys]\nquit = [\"x\"]",
+            "[keys]\nflashlight = []",
         ] {
-            let error = parse(text).unwrap_err().to_string();
-            assert!(error.contains(expected), "{text:?} gave: {error}");
+            assert!(parse(text).is_ok(), "{text:?} gave: {:?}", parse(text));
         }
+    }
+
+    #[test]
+    fn rejects_invalid_values() {
+        let zoom_step = "zoom.step must be greater than 1";
+        let zoom_max = "zoom.max must be at least 1";
+        let radius = "flashlight.radius must be between 10 and 3000";
+        let flashlight_step = "flashlight.step must be greater than 1";
+        let darkness = "flashlight.darkness must be between 0 and 1";
+
+        for (section, setting, expected) in [
+            ("zoom", "step = 1", zoom_step),
+            ("zoom", "step = -2", zoom_step),
+            ("zoom", "step = nan", zoom_step),
+            ("zoom", "step = inf", zoom_step),
+            ("zoom", "step = \"fast\"", "expected f64"),
+            ("zoom", "max = 0.99", zoom_max),
+            ("zoom", "max = nan", zoom_max),
+            ("zoom", "max = inf", zoom_max),
+            ("zoom", "smoothing_ms = -1", "expected u32"),
+            ("zoom", "smoothing_ms = 1.5", "expected u32"),
+            ("flashlight", "radius = 9.99", radius),
+            ("flashlight", "radius = 3000.01", radius),
+            ("flashlight", "radius = -150", radius),
+            ("flashlight", "radius = nan", radius),
+            ("flashlight", "step = 1", flashlight_step),
+            ("flashlight", "step = inf", flashlight_step),
+            ("flashlight", "smoothing_ms = -1", "expected u32"),
+            ("flashlight", "darkness = -0.01", darkness),
+            ("flashlight", "darkness = 1.01", darkness),
+            ("flashlight", "darkness = nan", darkness),
+        ] {
+            assert_rejected(&format!("[{section}]\n{setting}"), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_names() {
+        assert_rejected("[zom]\nstep = 2", "unknown field `zom`");
+        assert_rejected("[zoom]\nspeed = 2", "unknown field `speed`");
+        assert_rejected("[flashlight]\nsize = 2", "unknown field `size`");
+        assert_rejected("[keys]\nexit = [\"q\"]", "unknown field `exit`");
+    }
+
+    #[test]
+    fn rejects_invalid_keys() {
+        assert_rejected("[keys]\nquit = []", "keys.quit must have at least one key");
+        assert_rejected("[keys]\nquit = [\"Esc\"]", "unknown key `Esc`");
+        assert_rejected("[keys]\nquit = \"q\"", "expected a sequence");
+        assert_rejected(
+            "[keys]\nflashlight = [\"q\"]",
+            "key `q` is used more than once",
+        );
+    }
+
+    fn assert_rejected(text: &str, expected: &str) {
+        let error = parse(text).expect_err(text).to_string();
+        assert!(error.contains(expected), "{text:?} gave: {error}");
     }
 }

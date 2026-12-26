@@ -1,5 +1,6 @@
 //! Darkens the screen except for a circle around the mouse.
 
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use crate::config::FlashlightConfig;
@@ -7,8 +8,8 @@ use crate::glide::Glide;
 use crate::renderer::Spotlight;
 use crate::scaling::Scale;
 
-const MIN_RADIUS: f64 = 10.0;
-const MAX_RADIUS: f64 = 3000.0;
+/// In logical pixels.
+pub const RADIUS_LIMITS: RangeInclusive<f64> = 10.0..=3000.0;
 
 pub struct Flashlight {
     config: FlashlightConfig,
@@ -37,8 +38,11 @@ impl Flashlight {
     /// Starts growing the circle for positive `scroll_steps` and shrinking it for negative.
     /// `advance` performs the change.
     pub fn resize(&mut self, scroll_steps: f64) {
-        self.radius
-            .scale_target(self.config.step.powf(scroll_steps), MIN_RADIUS, MAX_RADIUS);
+        self.radius.scale_target(
+            self.config.step.powf(scroll_steps),
+            *RADIUS_LIMITS.start(),
+            *RADIUS_LIMITS.end(),
+        );
     }
 
     pub fn is_moving(&self) -> bool {
