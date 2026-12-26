@@ -36,12 +36,11 @@ use smithay_client_toolkit::{
 };
 
 use crate::config::Config;
-use crate::flashlight::Flashlight;
 use crate::keys::{Action, KeyBindings};
 use crate::mouse_focus::MouseFocus;
-use crate::renderer::{Renderer, Scene};
+use crate::renderer::Renderer;
 use crate::scaling::{self, Scale};
-use crate::view::View;
+use crate::viewer::Viewer;
 
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
@@ -78,15 +77,15 @@ pub fn run(image: &RgbaImage, config: Config) -> Result<()> {
         viewport,
         logical_size: None,
         scale: Scale::default(),
-        view: View::new([image.width(), image.height()], config.zoom),
-        flashlight: Flashlight::new(config.flashlight),
+        viewer: Viewer::new(
+            [image.width(), image.height()],
+            config.zoom,
+            config.flashlight,
+        ),
         renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
         key_bindings: config.keys,
         keyboard: None,
         pointer: None,
-        mouse_position: None,
-        dragging: false,
-        ctrl_held: false,
         cursor_shapes,
         mouse_focus: MouseFocus::bind(&globals, &qh)?,
         result: Ok(()),
@@ -112,16 +111,11 @@ pub struct Overlay {
     /// Set by the first `configure`.
     logical_size: Option<(u32, u32)>,
     scale: Scale,
-    view: View,
-    flashlight: Flashlight,
+    viewer: Viewer,
     renderer: Renderer,
     key_bindings: KeyBindings,
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
-    /// In physical pixels. Set once the mouse is over the overlay.
-    mouse_position: Option<[f64; 2]>,
-    dragging: bool,
-    ctrl_held: bool,
     cursor_shapes: CursorShapeManager,
     mouse_focus: MouseFocus,
     result: Result<()>,
@@ -164,7 +158,7 @@ impl Overlay {
         self.viewport
             .set_destination(i32::try_from(width)?, i32::try_from(height)?);
         let screen = [width, height].map(|length| self.scale.to_physical(length));
-        self.view.set_screen(screen);
+        self.viewer.set_screen(screen);
         self.advance_animations();
         self.renderer
             .resize(i32::try_from(screen[0])?, i32::try_from(screen[1])?);
@@ -173,33 +167,23 @@ impl Overlay {
             .frame(qh, FrameCallbackData(self.surface.clone()));
         self.frame_requested = true;
         self.redraw_needed = false;
-        self.renderer.draw(Scene {
-            image: self.view.image_rect(),
-            flashlight: self
-                .mouse_position
-                .and_then(|center| self.flashlight.spotlight(center, self.scale)),
-        })
-    }
-
-    fn is_moving(&self) -> bool {
-        self.view.is_moving() || self.flashlight.is_moving()
+        self.renderer.draw(self.viewer.scene(self.scale))
     }
 
     /// Moves the animations by the time passed since the previous frame.
     fn advance_animations(&mut self) {
         let now = Instant::now();
         if let Some(previous) = self.previous_frame {
-            self.view.advance(now - previous);
-            self.flashlight.advance(now - previous);
+            self.viewer.advance(now - previous);
         }
-        self.previous_frame = self.is_moving().then_some(now);
+        self.previous_frame = self.viewer.is_moving().then_some(now);
     }
 
     fn perform(&mut self, action: Action, qh: &QueueHandle<Self>) {
         match action {
             Action::Quit => self.exit = true,
             Action::ToggleFlashlight => {
-                self.flashlight.toggle();
+                self.viewer.toggle_flashlight();
                 self.request_redraw(qh);
             }
         }
@@ -253,7 +237,7 @@ impl CompositorHandler for Overlay {
     /// Called when the compositor is ready for the next frame.
     fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &WlSurface, _: u32) {
         self.frame_requested = false;
-        if self.redraw_needed || self.is_moving() {
+        if self.redraw_needed || self.viewer.is_moving() {
             self.redraw(qh);
         }
     }

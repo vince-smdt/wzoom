@@ -8,6 +8,7 @@ mod overlay;
 mod renderer;
 mod scaling;
 mod view;
+mod viewer;
 
 use anyhow::Result;
 

@@ -89,7 +89,7 @@ impl KeyboardHandler for Overlay {
         _: RawModifiers,
         _: u32,
     ) {
-        self.ctrl_held = modifiers.ctrl;
+        self.viewer.set_ctrl_held(modifiers.ctrl);
     }
 }
 
@@ -102,31 +102,25 @@ impl PointerHandler for Overlay {
         events: &[PointerEvent],
     ) {
         for event in events {
-            let cursor = self.scale.position_to_physical(event.position);
             match &event.kind {
                 PointerEventKind::Enter { serial } => {
                     let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
                     shape_device.set_shape(*serial, Shape::Default);
                     shape_device.destroy();
-                    self.mouse_moved(cursor, qh);
+                    self.mouse_moved(event, qh);
                 }
                 PointerEventKind::Axis { vertical, .. } => {
-                    let steps = scroll_steps_up(vertical);
-                    if self.ctrl_held && self.flashlight.is_on() {
-                        self.flashlight.resize(steps);
-                    } else {
-                        self.view.zoom_at(cursor, steps);
-                    }
+                    self.viewer.scrolled(scroll_steps_up(vertical));
                     self.request_redraw(qh);
                 }
                 PointerEventKind::Press {
                     button: BTN_LEFT, ..
-                } => self.dragging = true,
+                } => self.viewer.set_dragging(true),
                 PointerEventKind::Release {
                     button: BTN_LEFT, ..
                 }
-                | PointerEventKind::Leave { .. } => self.dragging = false,
-                PointerEventKind::Motion { .. } => self.mouse_moved(cursor, qh),
+                | PointerEventKind::Leave { .. } => self.viewer.set_dragging(false),
+                PointerEventKind::Motion { .. } => self.mouse_moved(event, qh),
                 _ => {}
             }
         }
@@ -134,16 +128,9 @@ impl PointerHandler for Overlay {
 }
 
 impl Overlay {
-    /// Stores the mouse position, and moves the image if it is being dragged.
-    fn mouse_moved(&mut self, cursor: [f64; 2], qh: &QueueHandle<Self>) {
-        let previous = self.mouse_position.replace(cursor);
-        if self.dragging
-            && let Some(previous) = previous
-        {
-            self.view
-                .pan([0, 1].map(|axis| cursor[axis] - previous[axis]));
-        }
-        if self.dragging || self.flashlight.is_on() {
+    fn mouse_moved(&mut self, event: &PointerEvent, qh: &QueueHandle<Self>) {
+        let position = self.scale.position_to_physical(event.position);
+        if self.viewer.mouse_moved(position) {
             self.request_redraw(qh);
         }
     }
