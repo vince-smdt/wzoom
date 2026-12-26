@@ -1,7 +1,9 @@
 mod input;
+mod mouse_focus;
 mod overlay;
 mod renderer;
 mod scaling;
+mod view;
 
 use anyhow::Result;
 

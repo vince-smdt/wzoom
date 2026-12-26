@@ -6,23 +6,31 @@ use image::RgbaImage;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_dispatch2, delegate_registry,
+    dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
     reexports::{
         client::{
-            Connection, QueueHandle,
+            Connection, Proxy, QueueHandle,
             globals::registry_queue_init,
             protocol::{
-                wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_seat::WlSeat,
-                wl_surface::WlSurface,
+                wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_pointer::WlPointer,
+                wl_seat::WlSeat, wl_surface::WlSurface,
             },
         },
-        protocols::wp::viewporter::client::wp_viewport::WpViewport,
+        protocols::wp::{
+            cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape,
+            viewporter::client::wp_viewport::WpViewport,
+        },
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        pointer::{
+            AxisScroll, PointerEvent, PointerEventKind, PointerHandler,
+            cursor_shape::CursorShapeManager,
+        },
     },
     shell::{
         WaylandSurface,
@@ -33,11 +41,15 @@ use smithay_client_toolkit::{
     },
 };
 
+use crate::mouse_focus::MouseFocus;
 use crate::renderer::Renderer;
 use crate::scaling::{self, Scale};
+use crate::view::View;
 
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
+const WHEEL_UNITS_PER_SCROLL_STEP: f64 = 120.0;
+const TOUCHPAD_PIXELS_PER_SCROLL_STEP: f64 = 15.0;
 
 /// Shows `image` in the overlay and blocks until Esc or q is pressed, or the compositor closes it.
 pub fn run(image: &RgbaImage) -> Result<()> {
@@ -50,6 +62,9 @@ pub fn run(image: &RgbaImage) -> Result<()> {
         CompositorState::bind(&globals, &qh).context("wl_compositor is not available")?;
     let layer_shell =
         LayerShell::bind(&globals, &qh).context("wlr-layer-shell is not available")?;
+
+    let cursor_shapes =
+        CursorShapeManager::bind(&globals, &qh).context("wp_cursor_shape is not available")?;
 
     let surface = compositor.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("wzoom"), None);
@@ -67,8 +82,12 @@ pub fn run(image: &RgbaImage) -> Result<()> {
         viewport,
         logical_size: None,
         scale: Scale::default(),
+        view: View::new([image.width(), image.height()]),
         renderer: Renderer::new(&connection, layer.wl_surface(), image)?,
         keyboard: None,
+        pointer: None,
+        cursor_shapes,
+        mouse_focus: MouseFocus::bind(&globals, &qh)?,
         result: Ok(()),
         exit: false,
     };
@@ -88,8 +107,12 @@ pub struct Overlay {
     /// Set by the first `configure`.
     logical_size: Option<(u32, u32)>,
     scale: Scale,
+    view: View,
     renderer: Renderer,
     keyboard: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
+    cursor_shapes: CursorShapeManager,
+    mouse_focus: MouseFocus,
     result: Result<()>,
     exit: bool,
 }
@@ -111,14 +134,14 @@ impl Overlay {
     }
 
     /// Draws in physical pixels and shows the result at the given logical size.
-    fn draw(&self, width: u32, height: u32) -> Result<()> {
+    fn draw(&mut self, width: u32, height: u32) -> Result<()> {
         self.viewport
             .set_destination(i32::try_from(width)?, i32::try_from(height)?);
-        self.renderer.resize(
-            i32::try_from(self.scale.to_physical(width))?,
-            i32::try_from(self.scale.to_physical(height))?,
-        );
-        self.renderer.draw()
+        let screen = [width, height].map(|length| self.scale.to_physical(length));
+        self.view.set_screen(screen);
+        self.renderer
+            .resize(i32::try_from(screen[0])?, i32::try_from(screen[1])?);
+        self.renderer.draw(self.view.image_rect())
     }
 
     /// Stops the event loop and makes `run` return `error`.
@@ -216,6 +239,40 @@ impl KeyboardHandler for Overlay {
     }
 }
 
+impl PointerHandler for Overlay {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        pointer: &WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            match &event.kind {
+                PointerEventKind::Enter { serial } => {
+                    let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
+                    shape_device.set_shape(*serial, Shape::Default);
+                    shape_device.destroy();
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let cursor = self.scale.position_to_physical(event.position);
+                    self.view.zoom_at(cursor, -scroll_steps_down(vertical));
+                    self.redraw();
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn scroll_steps_down(scroll: &AxisScroll) -> f64 {
+    if scroll.value120 == 0 {
+        scroll.absolute / TOUCHPAD_PIXELS_PER_SCROLL_STEP
+    } else {
+        f64::from(scroll.value120) / WHEEL_UNITS_PER_SCROLL_STEP
+    }
+}
+
 impl SeatHandler for Overlay {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seat_state
@@ -236,6 +293,14 @@ impl SeatHandler for Overlay {
                 }
             }
         }
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            match self.seat_state.get_pointer(qh, &seat) {
+                Ok(pointer) => self.pointer = Some(pointer),
+                Err(error) => {
+                    self.fail(anyhow::Error::new(error).context("could not open the mouse"));
+                }
+            }
+        }
     }
 
     fn remove_capability(
@@ -249,6 +314,11 @@ impl SeatHandler for Overlay {
             && let Some(keyboard) = self.keyboard.take()
         {
             keyboard.release();
+        }
+        if capability == Capability::Pointer
+            && let Some(pointer) = self.pointer.take()
+        {
+            pointer.release();
         }
     }
 
@@ -278,13 +348,15 @@ impl CompositorHandler for Overlay {
 
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) {}
 
+    /// Called when the surface becomes visible on an output.
     fn surface_enter(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _: &WlSurface,
         _: &WlOutput,
     ) {
+        self.mouse_focus.refresh(qh);
     }
 
     fn surface_leave(
@@ -315,6 +387,14 @@ impl ProvidesRegistryState for Overlay {
     }
 
     registry_handlers![OutputState, SeatState];
+}
+
+/// For Wayland objects that never send events.
+pub struct NoEvents;
+
+impl<I: Proxy> Dispatch2<I, Overlay> for NoEvents {
+    fn event(&self, _: &mut Overlay, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<Overlay>) {
+    }
 }
 
 delegate_registry!(Overlay);

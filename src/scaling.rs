@@ -4,9 +4,7 @@ use anyhow::{Context, Result};
 use smithay_client_toolkit::{
     dispatch2::Dispatch2,
     reexports::{
-        client::{
-            Connection, Proxy, QueueHandle, globals::GlobalList, protocol::wl_surface::WlSurface,
-        },
+        client::{Connection, QueueHandle, globals::GlobalList, protocol::wl_surface::WlSurface},
         protocols::wp::{
             fractional_scale::v1::client::{
                 wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -17,7 +15,7 @@ use smithay_client_toolkit::{
     },
 };
 
-use crate::overlay::Overlay;
+use crate::overlay::{NoEvents, Overlay};
 
 const UNITS_PER_SCALE_1: u32 = 120;
 
@@ -32,6 +30,12 @@ impl Default for Scale {
 }
 
 impl Scale {
+    /// Converts a logical position to physical pixels.
+    pub fn position_to_physical(self, logical: (f64, f64)) -> [f64; 2] {
+        let scale = f64::from(self.0) / f64::from(UNITS_PER_SCALE_1);
+        [logical.0 * scale, logical.1 * scale]
+    }
+
     /// Converts a logical length to physical pixels, rounding half up.
     pub fn to_physical(self, logical: u32) -> u32 {
         (logical * self.0 + UNITS_PER_SCALE_1 / 2) / UNITS_PER_SCALE_1
@@ -74,14 +78,6 @@ impl Dispatch2<WpFractionalScaleV1, Overlay> for ScaleEvents {
     }
 }
 
-/// For Wayland objects that never send events.
-struct NoEvents;
-
-impl<I: Proxy> Dispatch2<I, Overlay> for NoEvents {
-    fn event(&self, _: &mut Overlay, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<Overlay>) {
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +87,14 @@ mod tests {
         assert_eq!(Scale::default().to_physical(2560), 2560);
         assert_eq!(Scale(180).to_physical(2560), 3840);
         assert_eq!(Scale(180).to_physical(1440), 2160);
+    }
+
+    #[test]
+    fn converts_positions() {
+        assert_eq!(
+            Scale(180).position_to_physical((100.0, 50.5)),
+            [150.0, 75.75]
+        );
     }
 
     #[test]

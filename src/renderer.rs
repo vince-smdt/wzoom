@@ -12,6 +12,8 @@ use smithay_client_toolkit::reexports::client::{
 };
 use wayland_egl::WlEglSurface;
 
+use crate::view::ImageRect;
+
 type Egl = egl::Instance<egl::Static>;
 
 const EGL_PLATFORM_WAYLAND: egl::Enum = 0x31D8;
@@ -41,6 +43,8 @@ pub struct Renderer {
     surface: egl::Surface,
     window: WlEglSurface,
     gl: glow::Context,
+    image_top_left: glow::UniformLocation,
+    image_size: glow::UniformLocation,
 }
 
 impl Renderer {
@@ -88,7 +92,14 @@ impl Renderer {
         };
 
         upload_image(&gl, image)?;
-        activate_program(&gl)?;
+        let program = activate_program(&gl)?;
+        // SAFETY: the OpenGL context is current, and `program` belongs to it.
+        let uniform = |name| unsafe {
+            gl.get_uniform_location(program, name)
+                .with_context(|| format!("the shaders have no uniform {name}"))
+        };
+        let image_top_left = uniform("image_top_left")?;
+        let image_size = uniform("image_size")?;
 
         Ok(Self {
             egl,
@@ -97,6 +108,8 @@ impl Renderer {
             surface,
             window,
             gl,
+            image_top_left,
+            image_size,
         })
     }
 
@@ -107,13 +120,17 @@ impl Renderer {
         unsafe { self.gl.viewport(0, 0, width, height) };
     }
 
-    /// Draws the image over the background color and presents the frame.
-    pub fn draw(&self) -> Result<()> {
+    /// Draws the image at `rect` over the background color and presents the frame.
+    pub fn draw(&self, rect: ImageRect) -> Result<()> {
         // SAFETY: the OpenGL context is current.
         unsafe {
             self.gl
                 .clear_color(BACKGROUND_GRAY, BACKGROUND_GRAY, BACKGROUND_GRAY, OPAQUE);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
+            let [x, y] = rect.top_left;
+            self.gl.uniform_2_f32(Some(&self.image_top_left), x, y);
+            let [width, height] = rect.size;
+            self.gl.uniform_2_f32(Some(&self.image_size), width, height);
             self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, IMAGE_CORNERS);
         }
         self.egl
@@ -165,7 +182,7 @@ fn upload_image(gl: &glow::Context, image: &RgbaImage) -> Result<()> {
 }
 
 /// Compiles the image shaders, links them into a program, and uses it for drawing.
-fn activate_program(gl: &glow::Context) -> Result<()> {
+fn activate_program(gl: &glow::Context) -> Result<glow::Program> {
     // SAFETY: the OpenGL context is current.
     unsafe {
         let program = gl.create_program().map_err(|error| anyhow!(error))?;
@@ -192,6 +209,6 @@ fn activate_program(gl: &glow::Context) -> Result<()> {
             );
         }
         gl.use_program(Some(program));
+        Ok(program)
     }
-    Ok(())
 }
