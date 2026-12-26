@@ -12,6 +12,9 @@ pub const BACKGROUND: Rgb<u8> = Rgb([32; 3]);
 
 const SCREEN_CORNERS: i32 = 4;
 
+/// Below this zoom, `LINEAR` filtering skips image pixels.
+const SMALLEST_ZOOM_WITHOUT_COPIES: f64 = 0.5;
+
 /// Texture slots, which let the shader use two images at once.
 const IMAGE_SLOT: u32 = 0;
 const LABEL_SLOT: u32 = 1;
@@ -51,6 +54,9 @@ pub struct Renderer {
     surface: EglSurface,
     gl: glow::Context,
     uniforms: Uniforms,
+    image_width: f64,
+    /// Whether the graphics card has smaller copies of the image (mipmaps).
+    has_smaller_copies: bool,
 }
 
 /// The shader inputs that change between frames.
@@ -115,6 +121,8 @@ impl Renderer {
             surface,
             gl,
             uniforms,
+            image_width: image.width().into(),
+            has_smaller_copies: false,
         })
     }
 
@@ -127,7 +135,8 @@ impl Renderer {
     }
 
     /// Draws the scene and presents the frame.
-    pub fn draw(&self, scene: Scene) -> Result<()> {
+    pub fn draw(&mut self, scene: Scene) -> Result<()> {
+        self.choose_image_filter(scene.image.size[0] / self.image_width);
         let uniforms = &self.uniforms;
         self.set_number(&uniforms.scale, scene.scale);
         self.set_pair(&uniforms.image_top_left, scene.image.top_left);
@@ -157,6 +166,27 @@ impl Renderer {
         // SAFETY: the OpenGL context is current.
         unsafe { self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, SCREEN_CORNERS) };
         self.surface.present()
+    }
+
+    /// Draws the image from smaller copies when it is shown at less than half its size, so that thin
+    /// lines stay visible. The copies are created the first time.
+    fn choose_image_filter(&mut self, zoom: f64) {
+        let use_smaller_copies = zoom < SMALLEST_ZOOM_WITHOUT_COPIES;
+        let filter = if use_smaller_copies {
+            glow::LINEAR_MIPMAP_LINEAR
+        } else {
+            glow::LINEAR
+        };
+        // SAFETY: the OpenGL context is current.
+        unsafe {
+            self.gl.active_texture(glow::TEXTURE0 + IMAGE_SLOT);
+            if use_smaller_copies && !self.has_smaller_copies {
+                self.gl.generate_mipmap(glow::TEXTURE_2D);
+                self.has_smaller_copies = true;
+            }
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, filter as i32);
+        }
     }
 
     fn set_pair(&self, uniform: &glow::UniformLocation, [x, y]: [f64; 2]) {

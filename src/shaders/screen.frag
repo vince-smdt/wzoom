@@ -49,7 +49,8 @@ float to_physical(float logical) {
 vec3 image_or_background() {
     vec2 image_position = (position - image_top_left) / image_size;
     bool inside = image_position == clamp(image_position, 0.0, 1.0);
-    return inside ? texture(image, image_position).rgb : background_color;
+    vec3 image_color = texture(image, image_position).rgb;
+    return inside ? image_color : background_color;
 }
 
 // Darkens the area outside the circle, with a smooth edge 2 pixels wide.
