@@ -10,7 +10,7 @@ use smithay_client_toolkit::{
         Connection, QueueHandle,
         globals::registry_queue_init,
         protocol::{
-            wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_seat::WlSeat, wl_shm,
+            wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_seat::WlSeat,
             wl_surface::WlSurface,
         },
     },
@@ -27,12 +27,10 @@ use smithay_client_toolkit::{
             LayerSurfaceConfigure,
         },
     },
-    shm::{Shm, ShmHandler, slot::SlotPool},
 };
 
-const BACKGROUND_XRGB: u32 = 0x0020_2020;
-const BYTES_PER_PIXEL: usize = size_of::<u32>();
-const INITIAL_POOL_BYTES: usize = 1;
+use crate::renderer::Renderer;
+
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
 
@@ -47,9 +45,6 @@ pub fn run() -> Result<()> {
         CompositorState::bind(&globals, &qh).context("wl_compositor is not available")?;
     let layer_shell =
         LayerShell::bind(&globals, &qh).context("wlr-layer-shell is not available")?;
-    let shm = Shm::bind(&globals, &qh).context("wl_shm is not available")?;
-    let pool =
-        SlotPool::new(INITIAL_POOL_BYTES, &shm).context("could not create a shared memory pool")?;
 
     let surface = compositor.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("wzoom"), None);
@@ -63,8 +58,7 @@ pub fn run() -> Result<()> {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
-        shm,
-        pool,
+        renderer: None,
         layer,
         keyboard: None,
         result: Ok(()),
@@ -82,8 +76,8 @@ struct Overlay {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
-    shm: Shm,
-    pool: SlotPool,
+    /// Declared before `layer`: fields drop in order, and the renderer must drop first.
+    renderer: Option<Renderer>,
     layer: LayerSurface,
     keyboard: Option<WlKeyboard>,
     result: Result<()>,
@@ -91,24 +85,21 @@ struct Overlay {
 }
 
 impl Overlay {
-    /// Fills a new shared memory buffer with the background color and presents it.
-    fn draw(&mut self, width: u32, height: u32) -> Result<()> {
+    /// Draws at the given size, creating the renderer on the first call.
+    fn draw(&mut self, connection: &Connection, width: u32, height: u32) -> Result<()> {
         let (width, height) = (i32::try_from(width)?, i32::try_from(height)?);
-        let bytes_per_row = width * i32::try_from(BYTES_PER_PIXEL)?;
-        let (buffer, pixels) = self
-            .pool
-            .create_buffer(width, height, bytes_per_row, wl_shm::Format::Xrgb8888)
-            .context("could not create a buffer")?;
-        for pixel in pixels.as_chunks_mut::<BYTES_PER_PIXEL>().0 {
-            *pixel = BACKGROUND_XRGB.to_le_bytes();
+        if self.renderer.is_none() {
+            self.renderer = Some(Renderer::new(
+                connection,
+                self.layer.wl_surface(),
+                width,
+                height,
+            )?);
         }
-
-        let surface = self.layer.wl_surface();
-        surface.damage_buffer(0, 0, width, height);
-        buffer
-            .attach_to(surface)
-            .context("could not attach the buffer")?;
-        self.layer.commit();
+        if let Some(renderer) = &self.renderer {
+            renderer.resize(width, height);
+            renderer.draw()?;
+        }
         Ok(())
     }
 
@@ -127,14 +118,14 @@ impl LayerShellHandler for Overlay {
     /// Called with the surface size in logical pixels, first on opening and then on each change.
     fn configure(
         &mut self,
-        _: &Connection,
+        connection: &Connection,
         _: &QueueHandle<Self>,
         _: &LayerSurface,
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
         let (width, height) = configure.new_size;
-        if let Err(error) = self.draw(width, height) {
+        if let Err(error) = self.draw(connection, width, height) {
             self.fail(error);
         }
     }
@@ -300,12 +291,6 @@ impl OutputHandler for Overlay {
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
 
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
-}
-
-impl ShmHandler for Overlay {
-    fn shm_state(&mut self) -> &mut Shm {
-        &mut self.shm
-    }
 }
 
 impl ProvidesRegistryState for Overlay {

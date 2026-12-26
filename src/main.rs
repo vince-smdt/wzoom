@@ -1,5 +1,6 @@
 mod input;
 mod overlay;
+mod renderer;
 
 use anyhow::Result;
 
