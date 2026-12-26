@@ -119,7 +119,7 @@ impl PointerHandler for Overlay {
                     button: BTN_LEFT, ..
                 } => {
                     if let Some(color) = self.viewer.button_released() {
-                        self.copy(&color);
+                        self.copy(&color, qh);
                     }
                 }
                 PointerEventKind::Leave { .. } => self.viewer.mouse_left(),

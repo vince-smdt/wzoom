@@ -86,6 +86,10 @@ impl View {
         self.keep_on_screen();
     }
 
+    pub fn screen(&self) -> [f64; 2] {
+        self.screen
+    }
+
     /// Screen pixels per image pixel.
     pub fn zoom(&self) -> f64 {
         self.zoom.value()

@@ -79,7 +79,7 @@ pub fn run(image: RgbaImage, config: Config) -> Result<()> {
         viewport,
         logical_size: None,
         scale: Scale::default(),
-        viewer: Viewer::new(image, config.zoom, config.flashlight),
+        viewer: Viewer::new(image, config.zoom, config.flashlight, config.picker.clone()),
         picker: config.picker,
         renderer,
         key_bindings: config.keys,
@@ -190,16 +190,23 @@ impl Overlay {
                 self.request_redraw(qh);
             }
             Action::TogglePicker => {
-                self.viewer.toggle_picker();
+                if let Err(error) = self.viewer.toggle_picker() {
+                    self.fail(error);
+                    return;
+                }
                 self.update_cursor(qh);
                 self.request_redraw(qh);
             }
         }
     }
 
-    fn copy(&mut self, color: &str) {
+    fn copy(&mut self, color: &str, qh: &QueueHandle<Self>) {
         match clipboard::copy(&self.picker.copy_command, color) {
-            Ok(()) => self.exit |= self.picker.close_after_copy,
+            Ok(()) => {
+                self.exit |= self.picker.close_after_copy;
+                self.viewer.show_copied();
+                self.request_redraw(qh);
+            }
             Err(error) => self.fail(error.context(format!("could not copy {color}"))),
         }
     }

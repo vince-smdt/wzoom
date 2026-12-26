@@ -13,6 +13,7 @@ const float GAP_AROUND_PIXEL = 12.0;
 const float ROUNDING_TOLERANCE = 0.01;
 
 uniform sampler2D image;
+uniform sampler2D label;
 
 // As fractions of the screen.
 uniform vec2 image_top_left;
@@ -24,6 +25,8 @@ uniform vec2 flashlight_center;
 uniform float flashlight_radius;
 uniform vec2 crosshair_center;
 uniform float crosshair_pixel_size;
+uniform vec2 label_top_left;
+uniform vec2 label_size;
 
 // Darkness ratio outside the circle, from 0 to 1.
 uniform float flashlight_darkness;
@@ -63,9 +66,15 @@ vec3 with_crosshair(vec3 background) {
     return background;
 }
 
+vec3 with_label(vec3 background) {
+    vec2 label_position = screen_position * screen_size - label_top_left;
+    bool inside = label_position == clamp(label_position, vec2(0.0), label_size);
+    return inside ? texelFetch(label, ivec2(label_position), 0).rgb : background;
+}
+
 void main() {
     float darkness = flashlight_darkness * outside_flashlight();
     vec3 result = mix(image_or_background(), BLACK, darkness);
     if (crosshair_visible) result = with_crosshair(result);
-    color = vec4(result, 1.0);
+    color = vec4(with_label(result), 1.0);
 }

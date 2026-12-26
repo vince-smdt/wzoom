@@ -3,11 +3,13 @@
 
 use std::time::Duration;
 
-use image::RgbaImage;
+use anyhow::Result;
+use image::{Pixel, Rgb, RgbaImage};
 
-use crate::config::{FlashlightConfig, ZoomConfig};
+use crate::config::{FlashlightConfig, PickerConfig, ZoomConfig};
 use crate::flashlight::Flashlight;
-use crate::renderer::{Crosshair, Scene};
+use crate::picker::{self, Picker};
+use crate::renderer::{Crosshair, Label, Scene};
 use crate::scaling::Scale;
 use crate::view::View;
 
@@ -18,7 +20,7 @@ pub struct Viewer {
     image: RgbaImage,
     view: View,
     flashlight: Flashlight,
-    picker_on: bool,
+    picker: Picker,
     /// Set once the mouse is over the overlay.
     mouse_position: Option<[f64; 2]>,
     /// Set while the left button is held.
@@ -32,12 +34,17 @@ struct Press {
 }
 
 impl Viewer {
-    pub fn new(image: RgbaImage, zoom: ZoomConfig, flashlight: FlashlightConfig) -> Self {
+    pub fn new(
+        image: RgbaImage,
+        zoom: ZoomConfig,
+        flashlight: FlashlightConfig,
+        picker: PickerConfig,
+    ) -> Self {
         Self {
             view: View::new([image.width(), image.height()], zoom),
             image,
-            picker_on: false,
             flashlight: Flashlight::new(flashlight),
+            picker: Picker::new(picker),
             mouse_position: None,
             press: None,
             ctrl_held: false,
@@ -58,10 +65,17 @@ impl Viewer {
     /// Returns the color to copy, such as `#1e1e2e`, if this was a click with the picker on.
     pub fn button_released(&mut self) -> Option<String> {
         let was_click = self.press.take().is_some_and(|press| !press.is_drag);
-        if was_click && self.picker_on {
-            self.color_under_mouse()
+        if was_click && self.picker.is_on() {
+            self.color_under_mouse().map(picker::hex)
         } else {
             None
+        }
+    }
+
+    /// Shows that the color under the mouse was copied.
+    pub fn show_copied(&mut self) {
+        if let Some(color) = self.color_under_mouse() {
+            self.picker.show_copied(color);
         }
     }
 
@@ -77,12 +91,12 @@ impl Viewer {
         self.flashlight.toggle();
     }
 
-    pub fn toggle_picker(&mut self) {
-        self.picker_on = !self.picker_on;
+    pub fn toggle_picker(&mut self) -> Result<()> {
+        self.picker.toggle()
     }
 
     pub fn picker_is_on(&self) -> bool {
-        self.picker_on
+        self.picker.is_on()
     }
 
     /// Moves the crosshair, the flashlight, and the image while the button is held. Returns whether
@@ -97,7 +111,7 @@ impl Viewer {
             self.view
                 .pan([0, 1].map(|axis| position[axis] - previous[axis]));
         }
-        self.press.is_some() || self.flashlight.is_on() || self.picker_on
+        self.press.is_some() || self.flashlight.is_on() || self.picker.is_on()
     }
 
     /// Zooms at the mouse, or resizes the flashlight if it is on and Ctrl is held. Scrolling up
@@ -111,13 +125,14 @@ impl Viewer {
     }
 
     pub fn is_moving(&self) -> bool {
-        self.view.is_moving() || self.flashlight.is_moving()
+        self.view.is_moving() || self.flashlight.is_moving() || self.picker.is_moving()
     }
 
     /// Moves the animations by the amount due after `elapsed`.
     pub fn advance(&mut self, elapsed: Duration) {
         self.view.advance(elapsed);
         self.flashlight.advance(elapsed);
+        self.picker.advance(elapsed);
     }
 
     pub fn scene(&self, scale: Scale) -> Scene {
@@ -128,8 +143,9 @@ impl Viewer {
                 .and_then(|center| self.flashlight.spotlight(center, scale)),
             crosshair: self
                 .mouse_position
-                .filter(|_| self.picker_on)
+                .filter(|_| self.picker.is_on())
                 .map(|position| self.crosshair(position)),
+            label: self.label(scale),
         }
     }
 
@@ -145,10 +161,25 @@ impl Viewer {
         }
     }
 
-    fn color_under_mouse(&self) -> Option<String> {
+    fn label(&self, scale: Scale) -> Option<Label> {
+        let crosshair = self.crosshair(self.mouse_position?);
+        let image = self.picker.label(self.color_under_mouse(), scale)?;
+        let top_left = picker::label_position(
+            [image.width(), image.height()],
+            crosshair.center.map(f64::from),
+            f64::from(crosshair.pixel_size),
+            self.view.screen(),
+            scale,
+        );
+        Some(Label {
+            top_left: top_left.map(|position| position as f32),
+            image,
+        })
+    }
+
+    fn color_under_mouse(&self) -> Option<Rgb<u8>> {
         let [x, y] = self.view.pixel_at(self.mouse_position?)?;
-        let [red, green, blue, _] = self.image.get_pixel(x, y).0;
-        Some(format!("#{red:02x}{green:02x}{blue:02x}"))
+        Some(self.image.get_pixel(x, y).to_rgb())
     }
 }
 
@@ -163,7 +194,12 @@ mod tests {
     fn viewer() -> Viewer {
         let mut image = RgbaImage::new(1000, 1000);
         image.put_pixel(200, 300, Rgba([0x1e, 0x0a, 0xff, 255]));
-        let mut viewer = Viewer::new(image, ZoomConfig::default(), FlashlightConfig::default());
+        let mut viewer = Viewer::new(
+            image,
+            ZoomConfig::default(),
+            FlashlightConfig::default(),
+            PickerConfig::default(),
+        );
         viewer.set_screen([1000, 1000]);
         viewer.mouse_moved([500.0, 500.0]);
         viewer
@@ -255,7 +291,7 @@ mod tests {
     #[test]
     fn click_picks_the_color_under_the_mouse() {
         let mut viewer = viewer();
-        viewer.toggle_picker();
+        viewer.toggle_picker().unwrap();
         viewer.toggle_flashlight();
         viewer.mouse_moved([200.5, 300.5]);
         scroll(&mut viewer, 10.0);
@@ -268,7 +304,7 @@ mod tests {
     #[test]
     fn slightly_shaky_click_still_picks() {
         let mut viewer = viewer();
-        viewer.toggle_picker();
+        viewer.toggle_picker().unwrap();
 
         viewer.button_pressed();
         viewer.mouse_moved([503.0, 502.0]);
@@ -279,7 +315,7 @@ mod tests {
     #[test]
     fn drag_does_not_pick_even_when_it_returns_to_the_start() {
         let mut viewer = viewer();
-        viewer.toggle_picker();
+        viewer.toggle_picker().unwrap();
 
         viewer.button_pressed();
         viewer.mouse_moved([600.0, 500.0]);
@@ -301,7 +337,7 @@ mod tests {
     fn click_outside_the_image_picks_nothing() {
         let mut viewer = viewer();
         viewer.set_screen([2000, 1000]);
-        viewer.toggle_picker();
+        viewer.toggle_picker().unwrap();
         viewer.mouse_moved([100.0, 500.0]);
 
         viewer.button_pressed();
@@ -314,11 +350,25 @@ mod tests {
         let mut viewer = viewer();
         assert!(viewer.scene(Scale::default()).crosshair.is_none());
 
-        viewer.toggle_picker();
+        viewer.toggle_picker().unwrap();
         assert!(viewer.mouse_moved([200.9, 300.1]));
 
         let crosshair = viewer.scene(Scale::default()).crosshair.unwrap();
         assert_eq!(crosshair.center, [200.5, 300.5]);
         assert_eq!(crosshair.pixel_size, 1.0);
+    }
+
+    #[test]
+    fn label_follows_the_mouse() {
+        let mut viewer = viewer();
+        assert!(viewer.scene(Scale::default()).label.is_none());
+
+        viewer.toggle_picker().unwrap();
+        let before = viewer.scene(Scale::default()).label.unwrap();
+        viewer.mouse_moved([510.0, 520.0]);
+        let after = viewer.scene(Scale::default()).label.unwrap();
+
+        assert_eq!(after.top_left[0] - before.top_left[0], 10.0);
+        assert_eq!(after.top_left[1] - before.top_left[1], 20.0);
     }
 }

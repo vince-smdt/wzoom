@@ -6,9 +6,9 @@ mod input;
 mod keys;
 mod mouse_focus;
 mod overlay;
+mod picker;
 mod renderer;
 mod scaling;
-#[cfg_attr(not(test), expect(dead_code))]
 mod text;
 mod view;
 mod viewer;

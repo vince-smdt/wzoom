@@ -10,13 +10,25 @@ use smithay_client_toolkit::reexports::client::{Connection, protocol::wl_surface
 
 use crate::view::ImageRect;
 
+const HIDDEN: [f32; 2] = [0.0, 0.0];
 const SCREEN_CORNERS: i32 = 4;
+
+/// Texture slots, which let the shader use two images at once.
+const IMAGE_SLOT: u32 = 0;
+const LABEL_SLOT: u32 = 1;
 
 /// Everything shown in one frame.
 pub struct Scene {
     pub image: ImageRect,
     pub flashlight: Option<Spotlight>,
     pub crosshair: Option<Crosshair>,
+    pub label: Option<Label>,
+}
+
+/// An image drawn above everything else, at a position in physical pixels.
+pub struct Label {
+    pub top_left: [f32; 2],
+    pub image: RgbaImage,
 }
 
 /// Two lines across the screen and an outline around one image pixel, in physical pixels.
@@ -52,6 +64,8 @@ struct Uniforms {
     crosshair_visible: glow::UniformLocation,
     crosshair_center: glow::UniformLocation,
     crosshair_pixel_size: glow::UniformLocation,
+    label_top_left: glow::UniformLocation,
+    label_size: glow::UniformLocation,
 }
 
 impl Uniforms {
@@ -71,6 +85,8 @@ impl Uniforms {
             crosshair_visible: find("crosshair_visible")?,
             crosshair_center: find("crosshair_center")?,
             crosshair_pixel_size: find("crosshair_pixel_size")?,
+            label_top_left: find("label_top_left")?,
+            label_size: find("label_size")?,
         })
     }
 }
@@ -83,8 +99,12 @@ impl Renderer {
     pub fn new(connection: &Connection, wl_surface: &WlSurface, image: &RgbaImage) -> Result<Self> {
         let surface = EglSurface::new(connection, wl_surface)?;
         let gl = surface.load_opengl();
-        upload_image(&gl, image)?;
+        create_texture(&gl, IMAGE_SLOT)?;
+        create_texture(&gl, LABEL_SLOT)?;
+        upload(&gl, IMAGE_SLOT, image)?;
         let program = activate_program(&gl)?;
+        assign_slot(&gl, program, "image", IMAGE_SLOT);
+        assign_slot(&gl, program, "label", LABEL_SLOT);
         let uniforms = Uniforms::find(&gl, program)?;
 
         Ok(Self {
@@ -138,22 +158,58 @@ impl Renderer {
             set_number(&uniforms.crosshair_pixel_size, crosshair.pixel_size);
         }
 
+        if let Some(label) = scene.label {
+            upload(gl, LABEL_SLOT, &label.image)?;
+            let size = [label.image.width(), label.image.height()];
+            set_pair(&uniforms.label_top_left, label.top_left);
+            set_pair(&uniforms.label_size, size.map(|length| length as f32));
+        } else {
+            set_pair(&uniforms.label_size, HIDDEN);
+        }
+
         // SAFETY: the OpenGL context is current.
         unsafe { gl.draw_arrays(glow::TRIANGLE_STRIP, 0, SCREEN_CORNERS) };
         self.surface.present()
     }
 }
 
-/// Copies `image` into a new texture and binds it for drawing.
-fn upload_image(gl: &glow::Context, image: &RgbaImage) -> Result<()> {
+/// Creates an empty texture in `slot`.
+fn create_texture(gl: &glow::Context, slot: u32) -> Result<()> {
+    // SAFETY: the OpenGL context is current.
+    unsafe {
+        let texture = gl.create_texture().map_err(|error| anyhow!(error))?;
+        gl.active_texture(glow::TEXTURE0 + slot);
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        for (parameter, value) in [
+            (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
+        }
+    }
+    Ok(())
+}
+
+/// Connects the shader's sampler `name` to the texture in `slot`.
+fn assign_slot(gl: &glow::Context, program: glow::Program, name: &str, slot: u32) {
+    // SAFETY: the OpenGL context is current, and `program` is in use.
+    unsafe {
+        let sampler = gl.get_uniform_location(program, name);
+        gl.uniform_1_i32(sampler.as_ref(), slot as i32);
+    }
+}
+
+/// Replaces the contents of the texture in `slot` with `image`.
+fn upload(gl: &glow::Context, slot: u32, image: &RgbaImage) -> Result<()> {
     let (width, height) = (
         i32::try_from(image.width())?,
         i32::try_from(image.height())?,
     );
     // SAFETY: the OpenGL context is current, and `image` holds width x height RGBA pixels.
     unsafe {
-        let texture = gl.create_texture().map_err(|error| anyhow!(error))?;
-        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        gl.active_texture(glow::TEXTURE0 + slot);
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
@@ -165,14 +221,6 @@ fn upload_image(gl: &glow::Context, image: &RgbaImage) -> Result<()> {
             glow::UNSIGNED_BYTE,
             glow::PixelUnpackData::Slice(Some(image.as_raw())),
         );
-        for (parameter, value) in [
-            (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
-            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
-            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-        ] {
-            gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
-        }
     }
     Ok(())
 }
