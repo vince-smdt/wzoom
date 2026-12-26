@@ -277,6 +277,8 @@ impl CompositorHandler for Overlay {
         self.frame_requested = false;
         if self.redraw_needed || self.viewer.is_moving() {
             self.redraw(qh);
+        } else {
+            self.previous_frame = None;
         }
     }
 
