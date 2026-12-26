@@ -2,10 +2,13 @@
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use glow::HasContext;
-use image::RgbaImage;
+use image::{Rgb, RgbaImage};
 
 use crate::view::ImageRect;
 use crate::wayland::egl::EglSurface;
+
+/// The color around the image and behind its transparent parts.
+pub const BACKGROUND: Rgb<u8> = Rgb([32; 3]);
 
 const SCREEN_CORNERS: i32 = 4;
 
@@ -105,6 +108,7 @@ impl Renderer {
         let program = activate_program(&gl)?;
         assign_slot(&gl, program, "image", IMAGE_SLOT);
         assign_slot(&gl, program, "label", LABEL_SLOT);
+        assign_color(&gl, program, "background_color", BACKGROUND);
         let uniforms = Uniforms::find(&gl, program)?;
 
         Ok(Self {
@@ -207,6 +211,16 @@ fn assign_slot(gl: &glow::Context, program: glow::Program, name: &str, slot: u32
     unsafe {
         let sampler = gl.get_uniform_location(program, name);
         gl.uniform_1_i32(sampler.as_ref(), slot as i32);
+    }
+}
+
+/// Sets the shader's color `name`.
+fn assign_color(gl: &glow::Context, program: glow::Program, name: &str, color: Rgb<u8>) {
+    let [red, green, blue] = color.0.map(|channel| f32::from(channel) / 255.0);
+    // SAFETY: the OpenGL context is current, and `program` is in use.
+    unsafe {
+        let uniform = gl.get_uniform_location(program, name);
+        gl.uniform_3_f32(uniform.as_ref(), red, green, blue);
     }
 }
 

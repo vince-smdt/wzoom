@@ -18,7 +18,7 @@ cargo install --path .
 
 ## Usage
 
-wzoom opens a PNG, PPM, JPEG or WebP image from stdin or a file:
+wzoom opens a PNG, PPM, JPEG, WebP or GIF image from stdin or a file:
 
 ```sh
 # A screenshot from `grim`

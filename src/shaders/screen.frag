@@ -1,7 +1,6 @@
 #version 300 es
 precision highp float;
 
-const vec3 BACKGROUND = vec3(32.0 / 255.0);
 const vec3 BLACK = vec3(0.0);
 const vec3 WHITE = vec3(1.0);
 
@@ -15,6 +14,9 @@ const float ROUNDING_TOLERANCE = 0.01;
 
 uniform sampler2D image;
 uniform sampler2D label;
+
+// Color around the image.
+uniform vec3 background_color;
 
 // Physical pixels per logical pixel.
 uniform float scale;
@@ -47,7 +49,7 @@ float to_physical(float logical) {
 vec3 image_or_background() {
     vec2 image_position = (position - image_top_left) / image_size;
     bool inside = image_position == clamp(image_position, 0.0, 1.0);
-    return inside ? texture(image, image_position).rgb : BACKGROUND;
+    return inside ? texture(image, image_position).rgb : background_color;
 }
 
 // Darkens the area outside the circle, with a smooth edge 2 pixels wide.
