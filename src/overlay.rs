@@ -1,5 +1,7 @@
-//! Opens a fullscreen Wayland layer-shell surface above all windows, and
-//! handles its events until the user quits.
+//! Opens a fullscreen Wayland layer-shell surface above all windows, and draws the image on it
+//! until the user quits.
+
+mod controls;
 
 use anyhow::{Context, Result};
 use image::RgbaImage;
@@ -14,24 +16,14 @@ use smithay_client_toolkit::{
             globals::registry_queue_init,
             protocol::{
                 wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_pointer::WlPointer,
-                wl_seat::WlSeat, wl_surface::WlSurface,
+                wl_surface::WlSurface,
             },
         },
-        protocols::wp::{
-            cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape,
-            viewporter::client::wp_viewport::WpViewport,
-        },
+        protocols::wp::viewporter::client::wp_viewport::WpViewport,
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
-    seat::{
-        Capability, SeatHandler, SeatState,
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
-        pointer::{
-            AxisScroll, PointerEvent, PointerEventKind, PointerHandler,
-            cursor_shape::CursorShapeManager,
-        },
-    },
+    seat::{SeatState, pointer::cursor_shape::CursorShapeManager},
     shell::{
         WaylandSurface,
         wlr_layer::{
@@ -48,8 +40,6 @@ use crate::view::View;
 
 const FULL_OUTPUT_SIZE: (u32, u32) = (0, 0);
 const IGNORE_SPACE_RESERVED_BY_BARS: i32 = -1;
-const WHEEL_UNITS_PER_SCROLL_STEP: f64 = 120.0;
-const TOUCHPAD_PIXELS_PER_SCROLL_STEP: f64 = 15.0;
 
 /// Shows `image` in the overlay and blocks until Esc or q is pressed, or the compositor closes it.
 pub fn run(image: &RgbaImage) -> Result<()> {
@@ -168,163 +158,6 @@ impl LayerShellHandler for Overlay {
         self.logical_size = Some(configure.new_size);
         self.redraw();
     }
-}
-
-impl KeyboardHandler for Overlay {
-    fn press_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        _: u32,
-        event: KeyEvent,
-    ) {
-        if matches!(event.keysym, Keysym::Escape | Keysym::q) {
-            self.exit = true;
-        }
-    }
-
-    fn enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        _: &WlSurface,
-        _: u32,
-        _: &[u32],
-        _: &[Keysym],
-    ) {
-    }
-
-    fn leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        _: &WlSurface,
-        _: u32,
-    ) {
-    }
-
-    fn repeat_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        _: u32,
-        _: KeyEvent,
-    ) {
-    }
-
-    fn release_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        _: u32,
-        _: KeyEvent,
-    ) {
-    }
-
-    fn update_modifiers(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        _: u32,
-        _: Modifiers,
-        _: RawModifiers,
-        _: u32,
-    ) {
-    }
-}
-
-impl PointerHandler for Overlay {
-    fn pointer_frame(
-        &mut self,
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-        pointer: &WlPointer,
-        events: &[PointerEvent],
-    ) {
-        for event in events {
-            match &event.kind {
-                PointerEventKind::Enter { serial } => {
-                    let shape_device = self.cursor_shapes.get_shape_device(pointer, qh);
-                    shape_device.set_shape(*serial, Shape::Default);
-                    shape_device.destroy();
-                }
-                PointerEventKind::Axis { vertical, .. } => {
-                    let cursor = self.scale.position_to_physical(event.position);
-                    self.view.zoom_at(cursor, -scroll_steps_down(vertical));
-                    self.redraw();
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-fn scroll_steps_down(scroll: &AxisScroll) -> f64 {
-    if scroll.value120 == 0 {
-        scroll.absolute / TOUCHPAD_PIXELS_PER_SCROLL_STEP
-    } else {
-        f64::from(scroll.value120) / WHEEL_UNITS_PER_SCROLL_STEP
-    }
-}
-
-impl SeatHandler for Overlay {
-    fn seat_state(&mut self) -> &mut SeatState {
-        &mut self.seat_state
-    }
-
-    fn new_capability(
-        &mut self,
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-        seat: WlSeat,
-        capability: Capability,
-    ) {
-        if capability == Capability::Keyboard && self.keyboard.is_none() {
-            match self.seat_state.get_keyboard(qh, &seat, None) {
-                Ok(keyboard) => self.keyboard = Some(keyboard),
-                Err(error) => {
-                    self.fail(anyhow::Error::new(error).context("could not open the keyboard"));
-                }
-            }
-        }
-        if capability == Capability::Pointer && self.pointer.is_none() {
-            match self.seat_state.get_pointer(qh, &seat) {
-                Ok(pointer) => self.pointer = Some(pointer),
-                Err(error) => {
-                    self.fail(anyhow::Error::new(error).context("could not open the mouse"));
-                }
-            }
-        }
-    }
-
-    fn remove_capability(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: WlSeat,
-        capability: Capability,
-    ) {
-        if capability == Capability::Keyboard
-            && let Some(keyboard) = self.keyboard.take()
-        {
-            keyboard.release();
-        }
-        if capability == Capability::Pointer
-            && let Some(pointer) = self.pointer.take()
-        {
-            pointer.release();
-        }
-    }
-
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
-
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
 }
 
 impl CompositorHandler for Overlay {
