@@ -57,16 +57,17 @@ Copy [`config.example.toml`](config.example.toml) to `~/.config/wzoom/config.tom
 Settings passed as `section.setting=value` override the config file:
 
 ```sh
-grim -t ppm - | wzoom zoom.max=20 picker.close_after_copy=true
+grim -t ppm - | wzoom zoom.max=20 flashlight.radius=200
 ```
 
 `wzoom --help` lists all settings.
 
 ## Why another zoomer application?
 
-I wanted one tool with the parts I liked from the others :P
 
-Those being: tool configurable from config file/cli options, smooth animations, color picker, flashlight, being able to pipe any image into the tool and usable on Wayland!
+I took the things I liked from [boomer](https://github.com/tsoding/boomer), [woomer](https://github.com/coffeeispower/woomer) and [coomer](https://github.com/yuzujr/coomer), and put it into one tool :P
+
+Those being: tool configurable from config file/cli options, smooth animations, color picker, flashlight, being able to pipe any image into the tool and usable on Wayland.
 
 ## AI Notice
 

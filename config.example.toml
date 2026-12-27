@@ -21,7 +21,6 @@ darkness = 0.8     # darkness ratio outside the circle, from 0 to 1
 
 [picker]
 copy_command = ["wl-copy"]  # program that receives the color on stdin
-close_after_copy = false    # quit after copying a color
 font = "monospace"          # font family
 font_size = 16              # in pixels
 

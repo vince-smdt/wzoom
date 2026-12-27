@@ -30,7 +30,7 @@ Usage: wzoom [IMAGE] [SECTION.SETTING=VALUE]...
 
 Opens a PNG, PPM, JPEG, WebP or GIF (1st frame only) image from stdin or a file.
 
-Example: grim -t ppm - | wzoom zoom.max=20 picker.close_after_copy=true
+Example: grim -t ppm - | wzoom zoom.max=20 flashlight.radius=200
 
 Settings passed as section.setting=value override the config file. This is a config file with all
 settings:

@@ -140,8 +140,6 @@ impl FlashlightConfig {
 pub struct PickerConfig {
     /// Program and arguments that receive the color on stdin.
     pub copy_command: Vec<String>,
-    /// Whether to quit after copying a color.
-    pub close_after_copy: bool,
     /// Font family, as Fontconfig knows it.
     pub font: String,
     /// In pixels.
@@ -152,7 +150,6 @@ impl Default for PickerConfig {
     fn default() -> Self {
         Self {
             copy_command: vec!["wl-copy".to_string()],
-            close_after_copy: false,
             font: "monospace".to_string(),
             font_size: 16.0,
         }
@@ -326,7 +323,6 @@ mod tests {
             "[flashlight]\ndarkness = 0",
             "[flashlight]\ndarkness = 1",
             "[picker]\ncopy_command = [\"tee\", \"/tmp/color\"]",
-            "[picker]\nclose_after_copy = true",
             "[picker]\nfont = \"Iosevka\"",
             "[picker]\nfont_size = 6",
             "[picker]\nfont_size = 200",
@@ -383,7 +379,6 @@ mod tests {
                 "copy_command = \"wl-copy\"",
                 "expected a sequence",
             ),
-            ("picker", "close_after_copy = 1", "expected a boolean"),
             ("picker", "font = \" \"", "picker.font must name a font"),
             (
                 "picker",
@@ -443,7 +438,6 @@ mod tests {
                 "window.mode=window",
                 "zoom.max=20",
                 "pan.glide_ms=0",
-                "picker.close_after_copy=true",
                 "picker.font=Fira Code",
                 "keys.quit=[\"x\", \"F1\"]",
             ],
@@ -451,7 +445,7 @@ mod tests {
         .unwrap();
 
         let expected = "[window]\nmode = \"window\"\n[zoom]\nstep = 2\nmax = 20\n[pan]\nglide_ms = 0\n[picker]\n\
-            close_after_copy = true\nfont = \"Fira Code\"\n[keys]\nquit = [\"x\", \"F1\"]";
+            font = \"Fira Code\"\n[keys]\nquit = [\"x\", \"F1\"]";
         assert_eq!(config, parse(expected).unwrap());
     }
 

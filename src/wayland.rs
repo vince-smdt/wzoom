@@ -238,7 +238,6 @@ impl App {
     fn copy(&mut self, color: &str, qh: &QueueHandle<Self>) {
         match clipboard::copy(&self.picker.copy_command, color) {
             Ok(()) => {
-                self.exit |= self.picker.close_after_copy;
                 self.viewer.show_copied();
                 self.request_redraw(qh);
             }
