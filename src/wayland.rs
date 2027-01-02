@@ -202,7 +202,7 @@ impl App {
         self.viewer.set_screen(screen, self.scale);
         self.advance_animations();
         self.renderer
-            .resize(i32::try_from(screen[0])?, i32::try_from(screen[1])?);
+            .resize(i32::try_from(screen[0])?, i32::try_from(screen[1])?)?;
 
         self.surface
             .frame(qh, FrameCallbackData(self.surface.clone()));

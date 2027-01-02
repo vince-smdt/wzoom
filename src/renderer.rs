@@ -127,11 +127,15 @@ impl Renderer {
     }
 
     /// Sets the size used by the next `draw`.
-    pub fn resize(&self, width: i32, height: i32) {
-        self.surface.resize(width, height);
+    pub fn resize(&mut self, width: i32, height: i32) -> Result<()> {
+        self.surface.resize(width, height)?;
         // SAFETY: the OpenGL context is current.
-        unsafe { self.gl.viewport(0, 0, width, height) };
+        unsafe {
+            self.gl.draw_buffers(&[glow::BACK]);
+            self.gl.viewport(0, 0, width, height);
+        }
         self.set_pair(&self.uniforms.screen_size, [width, height].map(f64::from));
+        Ok(())
     }
 
     /// Draws the scene and presents the frame.
